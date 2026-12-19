@@ -5,6 +5,8 @@
 **Private group chat that runs entirely on your devices.** No accounts, no phone numbers, no servers of
 ours, no database. Open a link, pick a name, start talking.
 
+**Try it:** https://khalil-zaman.github.io/sotto/ (experimental; see the limitations below)
+
 Sotto v0 is an open-source proof of concept. It shows that a usable messaging app can work with zero
 project-owned backend infrastructure and zero recurring cost:
 
