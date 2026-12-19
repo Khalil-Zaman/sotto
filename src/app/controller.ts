@@ -1,0 +1,320 @@
+/**
+ * AppController: glue between storage, one RoomEngine per conversation and the
+ * React UI. Exposes an immutable snapshot for useSyncExternalStore.
+ */
+import { generateIdentity, identityFromSecret } from '../crypto/identity'
+import { newRoomSecret, roomIdFromSecret } from '../crypto/room'
+import { RoomEngine, type EngineStatus } from '../messaging/engine'
+import { buildRoomView, type RoomView } from '../messaging/view'
+import type { TransportFactory } from '../network/transport'
+import { IdbStore } from '../storage/idb'
+import { MemoryStore } from '../storage/memory'
+import type { Profile, RoomRecord, SelfRecord, Settings, Store } from '../storage/types'
+import type { Invite } from './invite'
+import { randomProfile } from './names'
+
+export type Phase = 'loading' | 'ready' | 'other-tab' | 'taken-over' | 'error'
+
+export interface StorageInfo {
+  /** IndexedDB available (false = memory only, history lost on close) */
+  durable: boolean
+  /** browser granted persistent storage (won't be evicted under pressure) */
+  persisted: boolean | null
+  usageBytes?: number
+}
+
+export interface Snapshot {
+  phase: Phase
+  error?: string
+  self?: SelfRecord
+  /** true until the user has looked at / changed their generated name */
+  isNewUser: boolean
+  rooms: RoomView[]
+  status: Record<string, EngineStatus>
+  storage: StorageInfo
+}
+
+type Listener = () => void
+
+const LOCK_NAME = 'sotto-active-tab'
+
+export class AppController {
+  private store!: Store
+  private self!: SelfRecord
+  private engines = new Map<string, RoomEngine>()
+  private views = new Map<string, RoomView>()
+  private listeners = new Set<Listener>()
+  private refreshTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private releaseLock: (() => void) | null = null
+  private snap: Snapshot = {
+    phase: 'loading',
+    isNewUser: false,
+    rooms: [],
+    status: {},
+    storage: { durable: false, persisted: null },
+  }
+
+  constructor(private transports: TransportFactory) {}
+
+  // ---------------------------------------------------------- snapshot
+
+  subscribe = (l: Listener) => {
+    this.listeners.add(l)
+    return () => this.listeners.delete(l)
+  }
+  getSnapshot = () => this.snap
+
+  private publish(patch: Partial<Snapshot> = {}) {
+    const rooms = [...this.views.values()].sort((a, b) => {
+      const ra = this.engines.get(a.id)?.getRoom().lastActivity ?? 0
+      const rb = this.engines.get(b.id)?.getRoom().lastActivity ?? 0
+      return rb - ra
+    })
+    const status: Record<string, EngineStatus> = {}
+    for (const [id, e] of this.engines) status[id] = e.status()
+    this.snap = { ...this.snap, ...patch, rooms, status, self: this.self }
+    this.listeners.forEach((l) => l())
+  }
+
+  // ---------------------------------------------------------- lifecycle
+
+  async init(): Promise<void> {
+    try {
+      const gotLock = await this.acquireTabLock(false)
+      if (!gotLock) {
+        this.publish({ phase: 'other-tab' })
+        return
+      }
+      await this.boot()
+    } catch (err) {
+      console.error(err)
+      this.publish({ phase: 'error', error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  /** Take over from another tab that has the app open. */
+  async takeOver(): Promise<void> {
+    await this.acquireTabLock(true)
+    await this.boot()
+  }
+
+  /**
+   * Only one tab runs the messaging engines: two tabs sharing one identity
+   * would race on sequence numbers.
+   */
+  private acquireTabLock(steal: boolean): Promise<boolean> {
+    if (!('locks' in navigator)) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      navigator.locks
+        .request(LOCK_NAME, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
+          if (!lock) {
+            resolve(false)
+            return undefined
+          }
+          resolve(true)
+          return new Promise<void>((release) => (this.releaseLock = release))
+        })
+        .catch(() => {
+          // lock stolen by another tab
+          void this.shutdown().then(() => this.publish({ phase: 'taken-over' }))
+        })
+    })
+  }
+
+  private async boot() {
+    let durable = true
+    try {
+      this.store = await IdbStore.open()
+    } catch {
+      durable = false
+      this.store = new MemoryStore()
+    }
+    let self = await this.store.loadSelf()
+    let isNewUser = false
+    if (!self) {
+      self = {
+        identity: generateIdentity(),
+        profile: randomProfile(),
+        settings: { readReceipts: true },
+        createdAt: Date.now(),
+      }
+      await this.store.saveSelf(self)
+      isNewUser = true
+    }
+    this.self = self
+    const storage: StorageInfo = { durable, persisted: null }
+    this.publish({ phase: 'loading', isNewUser, storage })
+
+    for (const room of await this.store.listRooms()) await this.startRoom(room)
+    this.publish({ phase: 'ready' })
+
+    window.addEventListener('online', this.resumeAll)
+    document.addEventListener('visibilitychange', this.onVisibility)
+    window.addEventListener('pageshow', this.resumeAll)
+    void this.refreshStorageInfo()
+  }
+
+  async shutdown() {
+    window.removeEventListener('online', this.resumeAll)
+    document.removeEventListener('visibilitychange', this.onVisibility)
+    window.removeEventListener('pageshow', this.resumeAll)
+    await Promise.all([...this.engines.values()].map((e) => e.stop()))
+    this.engines.clear()
+    this.releaseLock?.()
+    this.releaseLock = null
+  }
+
+  private onVisibility = () => {
+    if (document.visibilityState === 'visible') this.resumeAll()
+  }
+
+  resumeAll = () => {
+    for (const e of this.engines.values()) e.resume()
+  }
+
+  // -------------------------------------------------------------- rooms
+
+  private async startRoom(room: RoomRecord): Promise<RoomEngine> {
+    const existing = this.engines.get(room.id)
+    if (existing) return existing
+    const engine = await RoomEngine.open(
+      { store: this.store, getSelf: () => this.self, transports: this.transports },
+      room
+    )
+    this.engines.set(room.id, engine)
+    engine.subscribe(() => this.scheduleRefresh(room.id))
+    await this.refreshView(room.id)
+    void engine.start().catch((err) => console.error('room start failed', err))
+    return engine
+  }
+
+  private scheduleRefresh(roomId: string) {
+    if (this.refreshTimers.has(roomId)) return
+    this.refreshTimers.set(
+      roomId,
+      setTimeout(() => {
+        this.refreshTimers.delete(roomId)
+        void this.refreshView(roomId)
+      }, 30)
+    )
+  }
+
+  private async refreshView(roomId: string) {
+    const engine = this.engines.get(roomId)
+    if (!engine) return
+    const online = new Set(engine.status().online.map((p) => p.pub))
+    const view = buildRoomView(engine.getRoom(), await engine.events(), this.self.identity.publicKey, online)
+    if (!this.engines.has(roomId)) return
+    this.views.set(roomId, view)
+    this.publish()
+  }
+
+  engine(roomId: string): RoomEngine | undefined {
+    return this.engines.get(roomId)
+  }
+
+  async createRoom(title?: string): Promise<{ roomId: string; secret: string }> {
+    const secret = newRoomSecret()
+    const room = await this.newRoomRecord(secret)
+    await this.store.putRoom(room)
+    const engine = await this.startRoom(room)
+    if (title?.trim()) await engine.setTitle(title.trim())
+    return { roomId: room.id, secret }
+  }
+
+  /** Join from an invite. Returns the room id (existing rooms are just opened). */
+  async joinInvite(invite: Invite): Promise<string> {
+    const roomId = await roomIdFromSecret(invite.secret)
+    if (this.engines.has(roomId)) return roomId
+    const room = await this.newRoomRecord(invite.secret)
+    if (invite.title) room.inviteTitle = invite.title
+    if (invite.inviterName) room.inviterName = invite.inviterName
+    await this.store.putRoom(room)
+    await this.startRoom(room)
+    return roomId
+  }
+
+  private async newRoomRecord(secret: string): Promise<RoomRecord> {
+    const now = Date.now()
+    return {
+      id: await roomIdFromSecret(secret),
+      secret,
+      createdAt: now,
+      lastActivity: now,
+      seq: 0,
+      lamport: 0,
+      lastReadAt: now,
+    }
+  }
+
+  async deleteRoom(roomId: string) {
+    const engine = this.engines.get(roomId)
+    this.engines.delete(roomId)
+    this.views.delete(roomId)
+    await engine?.stop()
+    await this.store.deleteRoom(roomId)
+    this.publish()
+  }
+
+  roomSecret(roomId: string): string | undefined {
+    return this.engines.get(roomId)?.getRoom().secret
+  }
+
+  // ------------------------------------------------------ profile/settings
+
+  async updateProfile(profile: Profile) {
+    this.self = { ...this.self, profile }
+    await this.store.saveSelf(this.self)
+    this.publish({ isNewUser: false })
+    await Promise.all([...this.engines.values()].map((e) => e.publishProfile()))
+  }
+
+  dismissNewUser() {
+    this.publish({ isNewUser: false })
+  }
+
+  async updateSettings(settings: Settings) {
+    this.self = { ...this.self, settings }
+    await this.store.saveSelf(this.self)
+    this.publish()
+  }
+
+  exportIdentity(): string {
+    return JSON.stringify(
+      { app: 'sotto', kind: 'identity-backup', v: 1, secretKey: this.self.identity.secretKey, profile: this.self.profile },
+      null,
+      2
+    )
+  }
+
+  /**
+   * Replace this device's identity with a backup. Only allowed when no
+   * conversations exist yet: reusing one identity on two active devices would
+   * produce conflicting sequence numbers.
+   */
+  async importIdentity(backup: string) {
+    if (this.engines.size > 0) throw new Error('Delete all chats on this device before restoring an identity.')
+    const parsed = JSON.parse(backup) as { app?: string; secretKey?: string; profile?: Profile }
+    if (parsed.app !== 'sotto' || typeof parsed.secretKey !== 'string') throw new Error('Not a Sotto backup.')
+    const identity = identityFromSecret(parsed.secretKey)
+    this.self = { ...this.self, identity, profile: parsed.profile ?? this.self.profile }
+    await this.store.saveSelf(this.self)
+    this.publish({ isNewUser: false })
+  }
+
+  // --------------------------------------------------------------- storage
+
+  async requestPersistence(): Promise<boolean> {
+    const granted = (await navigator.storage?.persist?.()) ?? false
+    await this.refreshStorageInfo()
+    return granted
+  }
+
+  async refreshStorageInfo() {
+    const persisted = (await navigator.storage?.persisted?.()) ?? null
+    const estimate = await navigator.storage?.estimate?.().catch(() => undefined)
+    const storage: StorageInfo = { ...this.snap.storage, persisted }
+    if (estimate?.usage !== undefined) storage.usageBytes = estimate.usage
+    this.publish({ storage })
+  }
+}

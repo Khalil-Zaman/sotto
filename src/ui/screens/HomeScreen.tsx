@@ -1,0 +1,147 @@
+import { useState } from 'react'
+import type { RoomView } from '../../messaging/view'
+import { useSnapshot } from '../context'
+import { formatListTime } from '../format'
+import { navigate, requestInviteSheet } from '../router'
+import { Avatar, Button, GroupAvatar, TopBar } from '../components/common'
+import { ClockIcon, DoubleCheckIcon, GearIcon, LockIcon, PlusIcon } from '../components/icons'
+import { NewChatSheet } from '../components/sheets'
+
+export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
+  const snap = useSnapshot()
+  const [newOpen, setNewOpen] = useState(false)
+  const self = snap.self
+
+  return (
+    <div className="h-app relative flex flex-col bg-slate-50 dark:bg-ink-900">
+      <TopBar>
+        <h1 className="flex-1 px-3 text-xl font-bold tracking-tight text-slate-900 dark:text-white">Sotto</h1>
+        <button
+          type="button"
+          onClick={() => navigate({ name: 'settings' })}
+          className="mr-1 inline-flex h-11 items-center gap-2 rounded-full pr-1 pl-3 hover:bg-slate-900/5 dark:hover:bg-white/10"
+          aria-label="Settings and profile"
+        >
+          {self && <Avatar emoji={self.profile.emoji} color={self.profile.color} size={32} />}
+          <GearIcon size={20} className="text-slate-500" />
+        </button>
+      </TopBar>
+
+      <main className="pl-safe pr-safe flex-1 overflow-y-auto" aria-label="Conversations">
+        {snap.rooms.length === 0 ? (
+          <EmptyState onCreate={() => setNewOpen(true)} />
+        ) : (
+          <ul className="divide-y divide-slate-900/5 dark:divide-white/5">
+            {snap.rooms.map((room) => (
+              <ConversationRow key={room.id} room={room} pending={snap.status[room.id]?.pendingCount ?? 0} />
+            ))}
+          </ul>
+        )}
+      </main>
+
+      {snap.rooms.length > 0 && (
+        <div
+          className={`pointer-events-none ${embedded ? 'absolute' : 'fixed'} right-0 bottom-0 left-0 flex justify-end p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]`}
+        >
+          <button
+            type="button"
+            onClick={() => setNewOpen(true)}
+            className="pointer-events-auto inline-flex h-14 items-center gap-2 rounded-2xl bg-brand-700 px-5 font-semibold text-white shadow-lg shadow-brand-900/20 transition hover:bg-brand-800 active:scale-95 dark:bg-brand-600"
+          >
+            <PlusIcon size={22} /> New chat
+          </button>
+        </div>
+      )}
+
+      <NewChatSheet
+        open={newOpen}
+        onClose={() => setNewOpen(false)}
+        onCreated={(roomId) => {
+          setNewOpen(false)
+          requestInviteSheet(roomId)
+          navigate({ name: 'chat', roomId })
+        }}
+      />
+    </div>
+  )
+}
+
+function ConversationRow({ room, pending }: { room: RoomView; pending: number }) {
+  const others = room.members.filter((m) => !m.isSelf)
+  const anyOnline = others.some((m) => m.online)
+  const last = room.last
+  const lastSender = last && !last.mine ? room.members.find((m) => m.pub === last.from) : undefined
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => navigate({ name: 'chat', roomId: room.id })}
+        className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-slate-900/[0.03] active:bg-slate-900/5 dark:hover:bg-white/[0.03]"
+      >
+        <span className="relative">
+          <GroupAvatar members={others.length ? others : [{ emoji: '💬', color: '#0f766e' }]} />
+          {anyOnline && (
+            <span className="absolute right-0 bottom-0 h-3.5 w-3.5 rounded-full bg-emerald-500 ring-2 ring-slate-50 dark:ring-ink-900" />
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-2">
+            <span className="flex-1 truncate text-[16px] font-semibold text-slate-900 dark:text-slate-50">
+              {room.title}
+            </span>
+            {last && (
+              <span className={`shrink-0 text-xs ${room.unread ? 'font-semibold text-brand-700 dark:text-brand-500' : 'text-slate-500'}`}>
+                {formatListTime(last.ts)}
+              </span>
+            )}
+          </span>
+          <span className="mt-0.5 flex items-center gap-2">
+            <span className="flex min-w-0 flex-1 items-center gap-1 truncate text-sm text-slate-500 dark:text-slate-400">
+              {last?.mine && last.state === 'pending' && <ClockIcon size={14} className="shrink-0" />}
+              {last?.mine && (last.state === 'delivered' || last.state === 'read') && (
+                <DoubleCheckIcon size={16} className={`shrink-0 ${last.state === 'read' ? 'text-sky-500' : ''}`} />
+              )}
+              <span className="truncate">
+                {last
+                  ? `${last.mine ? 'You: ' : lastSender && others.length > 1 ? lastSender.name + ': ' : ''}${last.text}`
+                  : 'No messages yet. Share the invite link.'}
+              </span>
+            </span>
+            {room.unread > 0 && (
+              <span
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-600 px-1.5 text-xs font-bold text-white"
+                aria-label={`${room.unread} unread`}
+              >
+                {room.unread > 99 ? '99+' : room.unread}
+              </span>
+            )}
+            {pending > 0 && room.unread === 0 && <span className="sr-only">{pending} waiting to send</span>}
+          </span>
+        </span>
+      </button>
+    </li>
+  )
+}
+
+function EmptyState({ onCreate }: { onCreate: () => void }) {
+  return (
+    <div className="mx-auto flex max-w-sm flex-col items-center px-6 pt-16 pb-10 text-center">
+      <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-3xl bg-brand-100 text-4xl dark:bg-brand-800/30">
+        🤫
+      </div>
+      <h2 className="mb-2 text-2xl font-bold text-slate-900 dark:text-white">Chat without servers</h2>
+      <p className="mb-8 text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
+        Messages go straight between your friends' devices, end-to-end encrypted. No phone number, no
+        account, nothing stored in the cloud.
+      </p>
+      <Button onClick={onCreate} className="w-full">
+        <PlusIcon size={20} /> Start a chat
+      </Button>
+      <p className="mt-6 flex items-start gap-2 text-left text-xs text-slate-500 dark:text-slate-400">
+        <LockIcon size={14} className="mt-0.5 shrink-0" />
+        Messages only travel when people are online. If everyone who has a message is offline, it waits
+        until one of them opens the app.
+      </p>
+    </div>
+  )
+}

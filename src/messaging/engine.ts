@@ -1,0 +1,725 @@
+/**
+ * RoomEngine: one conversation's messaging core.
+ *
+ * Responsibilities
+ *  - create, sign, encrypt and persist outgoing events (persist BEFORE send)
+ *  - validate, decrypt, verify, de-duplicate and persist incoming events
+ *  - store-and-forward sync with every connected peer (see sync.ts)
+ *  - acks (drive 'sent'), receipts (drive 'delivered'/'read'), presence, typing
+ *  - expiry and bounded storage (tombstones)
+ *  - reconnect with backoff + jitter when no peers are reachable
+ *
+ * It knows nothing about the UI or about Trystero: it talks to a Store and a
+ * RoomTransport, which is what makes it testable with in-memory fakes.
+ */
+import type { Identity } from '../crypto/identity'
+import { deriveRoomKeys, type RoomKeys } from '../crypto/room'
+import { openEvent, sealEvent, signHello, verifyHello } from '../crypto/seal'
+import {
+  isSealedEvent,
+  LIMITS,
+  parseFrame,
+  PROTOCOL_VERSION,
+  type BodyByType,
+  type EventType,
+  type Frame,
+  type InnerEvent,
+  type SealedEvent,
+} from '../protocol/schema'
+import type { RoomTransport, TransportFactory, TransportIssue } from '../network/transport'
+import type { RoomRecord, SelfRecord, Store, StoredEvent } from '../storage/types'
+import { Backoff } from './backoff'
+import { buildSummary, chunk, missingFrom } from './sync'
+
+export interface EngineDeps {
+  store: Store
+  /** Current identity/profile/settings (read on every use so edits apply live). */
+  getSelf: () => SelfRecord
+  transports: TransportFactory
+  now?: () => number
+  random?: () => number
+  /** Interval for periodic sync, expiry and reconnect checks. */
+  tickMs?: number
+  /** Debounce for batching delivery receipts. */
+  receiptDelayMs?: number
+}
+
+export interface PresencePeer {
+  pub: string
+  peerIds: string[]
+  typing: boolean
+}
+
+export interface EngineStatus {
+  /** transport joined (relays reachable or at least attempted) */
+  joined: boolean
+  /** transport-level peers connected (verified or not) */
+  peerCount: number
+  /** verified identities currently online, excluding ourselves */
+  online: PresencePeer[]
+  /** receiving a sync batch from at least one peer */
+  syncing: boolean
+  /** own events not yet stored by any peer */
+  pendingCount: number
+  lastIssue?: TransportIssue
+}
+
+export interface EngineStats {
+  received: number
+  stored: number
+  duplicates: number
+  rejected: Record<string, number>
+  forwarded: number
+}
+
+type Listener = () => void
+
+export class RoomEngine {
+  readonly roomId: string
+  private room: RoomRecord
+  private transport: RoomTransport | null = null
+  private joining: Promise<void> | null = null
+  private running = false
+  private listeners = new Set<Listener>()
+  private chain: Promise<unknown> = Promise.resolve()
+  private tick: ReturnType<typeof setInterval> | null = null
+  private receiptTimer: ReturnType<typeof setTimeout> | null = null
+  private backoff: Backoff
+  private nextReconnectAt = 0
+  private lastJoinAt = 0
+
+  /** transport peer id -> verified public key */
+  private peerPub = new Map<string, string>()
+  /** transport peer id -> ids that peer is known to hold */
+  private peerHas = new Map<string, Set<string>>()
+  /** public key -> typing expiry time */
+  private typingUntil = new Map<string, number>()
+  /** transport peer ids currently streaming a sync batch to us */
+  private syncingFrom = new Map<string, number>()
+  private lastTypingSent = 0
+  private lastIssue: TransportIssue | undefined
+
+  /** ids of other people's chat events we've already receipted */
+  private receiptedDelivered = new Set<string>()
+  private receiptedRead = new Set<string>()
+  private pendingDelivered = new Set<string>()
+  private pendingCount = 0
+
+  readonly stats: EngineStats = { received: 0, stored: 0, duplicates: 0, rejected: {}, forwarded: 0 }
+
+  private constructor(
+    private deps: EngineDeps,
+    room: RoomRecord,
+    private keys: RoomKeys
+  ) {
+    this.room = room
+    this.roomId = room.id
+    this.backoff = new Backoff(2000, 120_000, deps.random ?? Math.random)
+  }
+
+  static async open(deps: EngineDeps, room: RoomRecord): Promise<RoomEngine> {
+    const keys = await deriveRoomKeys(room.secret)
+    if (keys.roomId !== room.id) throw new Error('room id does not match its secret')
+    const engine = new RoomEngine(deps, room, keys)
+    await engine.loadLocalState()
+    return engine
+  }
+
+  // ------------------------------------------------------------- lifecycle
+
+  private now() {
+    return (this.deps.now ?? Date.now)()
+  }
+  private get identity(): Identity {
+    return this.deps.getSelf().identity
+  }
+
+  async start(): Promise<void> {
+    if (this.running) return
+    this.running = true
+    await this.expireAndPrune()
+    await this.ensureProfilePublished()
+    await this.join()
+    this.tick = setInterval(() => void this.onTick(), this.deps.tickMs ?? 15_000)
+  }
+
+  async stop(): Promise<void> {
+    this.running = false
+    if (this.tick) clearInterval(this.tick)
+    if (this.receiptTimer) clearTimeout(this.receiptTimer)
+    this.tick = this.receiptTimer = null
+    await this.flushReceipts()
+    await this.leaveTransport()
+    await this.chain.catch(() => undefined)
+    this.emit()
+  }
+
+  /** Call when the app returns to the foreground or the network comes back. */
+  resume(): void {
+    if (!this.running) return
+    if (this.transport && this.transport.peers().length > 0) {
+      this.sendSummary()
+      return
+    }
+    this.backoff.reset()
+    if (this.now() - this.lastJoinAt > 3000) void this.rejoin()
+  }
+
+  private async join() {
+    if (!this.running || this.transport) return
+    this.joining ??= (async () => {
+      this.lastJoinAt = this.now()
+      try {
+        const t = await this.deps.transports.join({ roomId: this.roomId, password: this.keys.signalPassword })
+        if (!this.running) {
+          await t.leave()
+          return
+        }
+        this.transport = t
+        t.onFrame((frame, from) => void this.onFrame(frame, from))
+        t.onPeerJoin((peer) => this.onPeerJoin(peer))
+        t.onPeerLeave((peer) => this.onPeerLeave(peer))
+        t.onIssue((issue) => {
+          this.lastIssue = issue
+          this.emit()
+        })
+        for (const peer of t.peers()) this.onPeerJoin(peer)
+      } catch (err) {
+        this.lastIssue = { code: 'other', message: err instanceof Error ? err.message : String(err) }
+      } finally {
+        this.joining = null
+        this.nextReconnectAt = this.now() + this.backoff.next()
+        this.emit()
+      }
+    })()
+    return this.joining
+  }
+
+  private async leaveTransport() {
+    const t = this.transport
+    this.transport = null
+    this.peerPub.clear()
+    this.peerHas.clear()
+    this.typingUntil.clear()
+    this.syncingFrom.clear()
+    if (t) await t.leave().catch(() => undefined)
+  }
+
+  private async rejoin() {
+    await this.leaveTransport()
+    await this.join()
+  }
+
+  private async onTick() {
+    if (!this.running) return
+    await this.expireAndPrune()
+    const peers = this.transport?.peers() ?? []
+    if (peers.length > 0) {
+      this.sendSummary()
+      await this.resendPending()
+    } else if (!this.joining && this.now() >= this.nextReconnectAt) {
+      await this.rejoin()
+    }
+    // drop stale typing and sync flags
+    const now = this.now()
+    for (const [pub, until] of this.typingUntil) if (until < now) this.typingUntil.delete(pub)
+    for (const [peer, since] of this.syncingFrom) if (now - since > 30_000) this.syncingFrom.delete(peer)
+    this.emit()
+  }
+
+  // --------------------------------------------------------- subscriptions
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private emit() {
+    for (const l of this.listeners) l()
+  }
+
+  getRoom(): RoomRecord {
+    return this.room
+  }
+
+  status(): EngineStatus {
+    const self = this.identity.publicKey
+    const byPub = new Map<string, string[]>()
+    for (const [peer, pub] of this.peerPub) {
+      if (pub === self) continue
+      const list = byPub.get(pub)
+      if (list) list.push(peer)
+      else byPub.set(pub, [peer])
+    }
+    const now = this.now()
+    const status: EngineStatus = {
+      joined: this.transport !== null,
+      peerCount: this.transport?.peers().length ?? 0,
+      online: [...byPub].map(([pub, peerIds]) => ({
+        pub,
+        peerIds,
+        typing: (this.typingUntil.get(pub) ?? 0) > now,
+      })),
+      syncing: this.syncingFrom.size > 0,
+      pendingCount: this.pendingCount,
+    }
+    if (this.lastIssue) status.lastIssue = this.lastIssue
+    return status
+  }
+
+  /** All locally stored events for this room (including tombstones). */
+  events(): Promise<StoredEvent[]> {
+    return this.deps.store.roomEvents(this.roomId)
+  }
+
+  // ------------------------------------------------------------ serialise
+
+  /** Run store mutations one at a time so seq/lamport updates never race. */
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.chain.then(fn, fn)
+    this.chain = next.catch(() => undefined)
+    return next
+  }
+
+  private async updateRoom(patch: Partial<RoomRecord>) {
+    this.room = { ...this.room, ...patch }
+    await this.deps.store.putRoom(this.room)
+  }
+
+  // --------------------------------------------------------- local state
+
+  private async loadLocalState() {
+    const self = this.identity.publicKey
+    const events = await this.deps.store.roomEvents(this.roomId)
+    let pending = 0
+    for (const e of events) {
+      if (e.from === self && e.type === 'receipt' && e.inner?.type === 'receipt') {
+        const body = e.inner.body as BodyByType['receipt']
+        body.delivered.forEach((id) => this.receiptedDelivered.add(id))
+        body.read.forEach((id) => {
+          this.receiptedRead.add(id)
+          this.receiptedDelivered.add(id)
+        })
+      }
+      if (e.from === self && !e.acked && !e.gone) pending++
+    }
+    // anything received earlier but never receipted (e.g. app closed mid-debounce)
+    for (const e of events) {
+      if (e.from !== self && e.type === 'chat' && !e.gone && !this.receiptedDelivered.has(e.id)) {
+        this.pendingDelivered.add(e.id)
+      }
+    }
+    this.pendingCount = pending
+    if (this.pendingDelivered.size) this.scheduleReceipts()
+  }
+
+  // ------------------------------------------------------------- outgoing
+
+  sendChat(text: string, replyTo?: string): Promise<StoredEvent> {
+    const body: BodyByType['chat'] = { text }
+    if (replyTo) body.replyTo = replyTo
+    return this.publish('chat', body)
+  }
+
+  react(target: string, emoji: string, on: boolean): Promise<StoredEvent> {
+    return this.publish('reaction', { target, emoji, on })
+  }
+
+  setTitle(title: string): Promise<StoredEvent> {
+    return this.publish('room', { title: title.trim().slice(0, LIMITS.roomTitleChars) })
+  }
+
+  publishProfile(): Promise<StoredEvent> {
+    const { name, emoji, color } = this.deps.getSelf().profile
+    return this.publish('profile', { name, emoji, color })
+  }
+
+  /** Create, sign, encrypt and persist an event, then send it to every connected peer. */
+  async publish<T extends EventType>(type: T, body: BodyByType[T], options: { exp?: number } = {}) {
+    const record = await this.locked(async () => {
+      const now = this.now()
+      const seq = this.room.seq + 1
+      const lamport = this.room.lamport + 1
+      const inner: InnerEvent<T> = {
+        v: PROTOCOL_VERSION,
+        type,
+        room: this.roomId,
+        from: this.identity.publicKey,
+        seq,
+        lamport,
+        ts: now,
+        body,
+      }
+      if (options.exp !== undefined) inner.exp = options.exp
+      const sealed = await sealEvent(inner as InnerEvent, this.identity, this.keys.encKey)
+      const stored: StoredEvent = {
+        id: sealed.id,
+        room: this.roomId,
+        from: inner.from,
+        seq,
+        lamport,
+        ts: now,
+        type,
+        receivedAt: now,
+        sealed,
+        inner: inner as InnerEvent,
+        acked: false,
+      }
+      if (inner.exp !== undefined) stored.exp = inner.exp
+      // Persist first: if the tab dies right now the message is still in the outbox.
+      await this.deps.store.putEvent(stored)
+      await this.updateRoom({
+        seq,
+        lamport,
+        lastActivity: type === 'chat' ? now : this.room.lastActivity,
+      })
+      this.pendingCount++
+      return stored
+    })
+    this.broadcast([record.sealed!])
+    this.emit()
+    return record
+  }
+
+  private broadcast(sealed: SealedEvent[], exceptPeer?: string) {
+    const t = this.transport
+    if (!t) return
+    for (const peer of t.peers()) {
+      if (peer === exceptPeer) continue
+      const has = this.peerHas.get(peer)
+      const toSend = has ? sealed.filter((s) => !has.has(s.id)) : sealed
+      for (const batch of chunk(toSend, LIMITS.eventsPerFrame)) this.sendTo(peer, { t: 'ev', e: batch })
+    }
+  }
+
+  private sendTo(peer: string, frame: Frame) {
+    this.transport?.send(frame, [peer])
+  }
+
+  private sendAll(frame: Frame) {
+    this.transport?.send(frame)
+  }
+
+  /** Re-offer own unacknowledged events (e.g. a send raced a disconnect). */
+  private async resendPending() {
+    if (this.pendingCount === 0) return
+    const self = this.identity.publicKey
+    const pending = (await this.events()).filter((e) => e.from === self && !e.acked && e.sealed)
+    this.pendingCount = pending.length
+    if (pending.length) this.broadcast(pending.map((e) => e.sealed!))
+  }
+
+  setTyping(on: boolean) {
+    const now = this.now()
+    if (on && now - this.lastTypingSent < 3000) return
+    this.lastTypingSent = on ? now : 0
+    this.sendAll({ t: 'typ', on })
+  }
+
+  // ---------------------------------------------------------- read state
+
+  /** Mark everything currently visible as read; sends read receipts if enabled. */
+  async markRead(): Promise<void> {
+    const self = this.identity.publicKey
+    await this.updateRoom({ lastReadAt: this.now() })
+    if (!this.deps.getSelf().settings.readReceipts) {
+      this.emit()
+      return
+    }
+    const events = await this.events()
+    const unread = events
+      .filter((e) => e.from !== self && e.type === 'chat' && !e.gone && !this.receiptedRead.has(e.id))
+      .map((e) => e.id)
+    if (unread.length === 0) {
+      this.emit()
+      return
+    }
+    for (const ids of chunk(unread, LIMITS.idsPerList)) {
+      ids.forEach((id) => {
+        this.receiptedRead.add(id)
+        this.receiptedDelivered.add(id)
+        this.pendingDelivered.delete(id)
+      })
+      await this.publish('receipt', { delivered: [], read: ids })
+    }
+  }
+
+  private scheduleReceipts() {
+    if (this.receiptTimer || !this.running) return
+    this.receiptTimer = setTimeout(() => {
+      this.receiptTimer = null
+      void this.flushReceipts()
+    }, this.deps.receiptDelayMs ?? 1200)
+  }
+
+  private async flushReceipts() {
+    const ids = [...this.pendingDelivered].filter((id) => !this.receiptedDelivered.has(id))
+    this.pendingDelivered.clear()
+    for (const batch of chunk(ids, LIMITS.idsPerList)) {
+      batch.forEach((id) => this.receiptedDelivered.add(id))
+      await this.publish('receipt', { delivered: batch, read: [] })
+    }
+  }
+
+  // -------------------------------------------------------------- profile
+
+  private async ensureProfilePublished() {
+    const self = this.deps.getSelf()
+    const events = await this.events()
+    const mine = events
+      .filter((e) => e.from === self.identity.publicKey && e.type === 'profile' && e.inner)
+      .sort((a, b) => b.lamport - a.lamport)[0]
+    const body = mine?.inner?.body as BodyByType['profile'] | undefined
+    const p = self.profile
+    if (!body || body.name !== p.name || body.emoji !== p.emoji || body.color !== p.color) {
+      await this.publishProfile()
+    }
+  }
+
+  // ------------------------------------------------------------ incoming
+
+  private onPeerJoin(peer: string) {
+    const t = this.transport
+    if (!t) return
+    this.backoff.reset()
+    const ts = this.now()
+    this.sendTo(peer, {
+      t: 'hello',
+      from: this.identity.publicKey,
+      ts,
+      sig: signHello(this.identity, this.roomId, t.selfId, ts),
+    })
+    void this.sendSummaryTo(peer)
+    this.emit()
+  }
+
+  private onPeerLeave(peer: string) {
+    const pub = this.peerPub.get(peer)
+    this.peerPub.delete(peer)
+    this.peerHas.delete(peer)
+    this.syncingFrom.delete(peer)
+    if (pub && ![...this.peerPub.values()].includes(pub)) this.typingUntil.delete(pub)
+    this.emit()
+  }
+
+  private sendSummary() {
+    for (const peer of this.transport?.peers() ?? []) void this.sendSummaryTo(peer)
+  }
+
+  private async sendSummaryTo(peer: string) {
+    const events = await this.events()
+    this.sendTo(peer, { t: 'sum', s: buildSummary(events) })
+  }
+
+  private reject(reason: string) {
+    this.stats.rejected[reason] = (this.stats.rejected[reason] ?? 0) + 1
+  }
+
+  async onFrame(raw: unknown, fromPeer: string): Promise<void> {
+    const frame = parseFrame(raw)
+    if (!frame) return this.reject('bad-frame')
+    switch (frame.t) {
+      case 'hello': {
+        if (Math.abs(this.now() - frame.ts) > 24 * 3600_000) return this.reject('stale-hello')
+        if (!verifyHello(frame.from, this.roomId, fromPeer, frame.ts, frame.sig)) return this.reject('bad-hello')
+        this.peerPub.set(fromPeer, frame.from)
+        this.emit()
+        return
+      }
+      case 'sum': {
+        const events = await this.events()
+        const missing = missingFrom(frame.s, events)
+        for (const batch of chunk(missing, LIMITS.eventsPerFrame)) {
+          this.sendTo(fromPeer, { t: 'ev', e: batch.map((e) => e.sealed!), s: 1 })
+        }
+        this.sendTo(fromPeer, { t: 'sd', n: missing.length })
+        return
+      }
+      case 'sd': {
+        this.syncingFrom.delete(fromPeer)
+        this.emit()
+        return
+      }
+      case 'ack': {
+        const has = this.peerHasSet(fromPeer)
+        frame.ids.forEach((id) => has.add(id))
+        const changed = await this.locked(() => this.deps.store.markAcked(frame.ids))
+        const self = this.identity.publicKey
+        if (changed.length) {
+          // markAcked may touch others' events too (harmless); recount own pending
+          const pending = (await this.events()).filter((e) => e.from === self && !e.acked && !e.gone)
+          this.pendingCount = pending.length
+          this.emit()
+        }
+        return
+      }
+      case 'typ': {
+        const pub = this.peerPub.get(fromPeer)
+        if (!pub) return
+        if (frame.on) this.typingUntil.set(pub, this.now() + 6000)
+        else this.typingUntil.delete(pub)
+        this.emit()
+        return
+      }
+      case 'ev':
+        return this.onEvents(frame.e, fromPeer, frame.s === 1)
+    }
+  }
+
+  private peerHasSet(peer: string) {
+    let set = this.peerHas.get(peer)
+    if (!set) {
+      set = new Set()
+      this.peerHas.set(peer, set)
+    }
+    if (set.size > 50_000) set.clear()
+    return set
+  }
+
+  private async onEvents(list: unknown[], fromPeer: string, isSyncBatch: boolean) {
+    if (isSyncBatch) this.syncingFrom.set(fromPeer, this.now())
+    const held: string[] = []
+    const fresh: StoredEvent[] = []
+    const peerHas = this.peerHasSet(fromPeer)
+    for (const candidate of list) {
+      this.stats.received++
+      if (!isSealedEvent(candidate)) {
+        this.reject('bad-envelope')
+        continue
+      }
+      if (candidate.r !== this.roomId) {
+        this.reject('wrong-room')
+        continue
+      }
+      peerHas.add(candidate.id)
+      const result = await this.locked(() => this.ingest(candidate))
+      if (result === 'stored' || result === 'duplicate') held.push(candidate.id)
+      if (typeof result === 'object') {
+        held.push(candidate.id)
+        fresh.push(result)
+      }
+    }
+    // Acknowledge everything we hold so the sender can mark it 'sent'.
+    for (const ids of chunk(held, LIMITS.idsPerList)) this.sendTo(fromPeer, { t: 'ack', ids })
+
+    if (fresh.length === 0) {
+      if (isSyncBatch) this.emit()
+      return
+    }
+    const self = this.identity.publicKey
+    for (const e of fresh) {
+      if (e.from !== self && e.type === 'chat' && !e.gone) this.pendingDelivered.add(e.id)
+    }
+    if (this.pendingDelivered.size) this.scheduleReceipts()
+
+    // Eager relay of live (non-sync) traffic to peers that may not have it:
+    // skip the peer it came from, the author, and peers known to hold it.
+    // Sync batches are not re-broadcast: every peer pulls for itself.
+    if (!isSyncBatch) {
+      const live = fresh.filter((e) => e.sealed)
+      const t = this.transport
+      if (t && live.length) {
+        for (const peer of t.peers()) {
+          if (peer === fromPeer) continue
+          const pub = this.peerPub.get(peer)
+          const has = this.peerHas.get(peer)
+          const toSend = live.filter((e) => e.from !== pub && !has?.has(e.id)).map((e) => e.sealed!)
+          if (toSend.length) {
+            this.stats.forwarded += toSend.length
+            for (const batch of chunk(toSend, LIMITS.eventsPerFrame)) this.sendTo(peer, { t: 'ev', e: batch })
+          }
+        }
+      }
+    }
+    this.emit()
+  }
+
+  /** Validate and store one sealed event. Must run inside `locked`. */
+  private async ingest(sealed: SealedEvent): Promise<'stored' | 'duplicate' | 'rejected' | StoredEvent> {
+    const store = this.deps.store
+    if (await store.getEvent(sealed.id)) {
+      this.stats.duplicates++
+      return 'duplicate'
+    }
+    const opened = await openEvent(sealed, this.keys.encKey, this.roomId)
+    if (!opened.ok) {
+      this.reject(opened.error)
+      return 'rejected'
+    }
+    const inner = opened.inner
+    const now = this.now()
+    if (inner.ts > now + LIMITS.futureSkewMs) {
+      this.reject('future-timestamp')
+      return 'rejected'
+    }
+    const sameSlot = await store.findBySenderSeq(this.roomId, inner.from, inner.seq)
+    if (sameSlot) {
+      // Same sender reused a sequence number with different content: keep the first.
+      this.reject('equivocation')
+      return 'rejected'
+    }
+    const expired = inner.exp !== undefined && inner.exp <= now
+    const record: StoredEvent = {
+      id: sealed.id,
+      room: this.roomId,
+      from: inner.from,
+      seq: inner.seq,
+      lamport: inner.lamport,
+      ts: inner.ts,
+      type: inner.type,
+      receivedAt: now,
+    }
+    if (inner.exp !== undefined) record.exp = inner.exp
+    if (expired) record.gone = true
+    else {
+      record.sealed = sealed
+      record.inner = inner
+    }
+    if (inner.from === this.identity.publicKey) record.acked = true // our own event coming back (e.g. after reinstall)
+    await store.putEvent(record)
+    this.stats.stored++
+    const patch: Partial<RoomRecord> = { lamport: Math.max(this.room.lamport, inner.lamport) }
+    if (inner.from === this.identity.publicKey) patch.seq = Math.max(this.room.seq, inner.seq)
+    if (inner.type === 'chat' && !expired) patch.lastActivity = Math.max(this.room.lastActivity, now)
+    await this.updateRoom(patch)
+    return record
+  }
+
+  // --------------------------------------------------- expiry and bounds
+
+  async expireAndPrune(): Promise<number> {
+    return this.locked(async () => {
+      const now = this.now()
+      const events = await this.deps.store.roomEvents(this.roomId)
+      const live = events.filter((e) => !e.gone)
+      const toBury = new Set<StoredEvent>(live.filter((e) => e.exp !== undefined && e.exp <= now))
+      const overflow = live.length - LIMITS.eventsPerRoom
+      if (overflow > 0) {
+        // oldest first, but never an own event still waiting to be sent
+        live
+          .filter((e) => !(e.from === this.identity.publicKey && !e.acked))
+          .sort((a, b) => a.lamport - b.lamport)
+          .slice(0, overflow)
+          .forEach((e) => toBury.add(e))
+      }
+      for (const e of toBury) {
+        const tomb: StoredEvent = {
+          id: e.id,
+          room: e.room,
+          from: e.from,
+          seq: e.seq,
+          lamport: e.lamport,
+          ts: e.ts,
+          type: e.type,
+          receivedAt: e.receivedAt,
+          gone: true,
+        }
+        if (e.exp !== undefined) tomb.exp = e.exp
+        if (e.acked !== undefined) tomb.acked = e.acked
+        await this.deps.store.putEvent(tomb)
+      }
+      if (toBury.size) this.emit()
+      return toBury.size
+    })
+  }
+}

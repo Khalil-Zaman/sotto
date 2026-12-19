@@ -1,0 +1,203 @@
+import { useEffect, useState } from 'react'
+import { appBaseUrl, buildInviteLink } from '../../app/invite'
+import { AVATAR_COLORS, AVATAR_EMOJIS } from '../../app/names'
+import { LIMITS } from '../../protocol/schema'
+import type { Profile } from '../../storage/types'
+import { useController, useSnapshot } from '../context'
+import { Avatar, Button, Sheet } from './common'
+import { CopyIcon, LockIcon, ShareIcon } from './icons'
+
+export function InviteSheet({ roomId, open, onClose }: { roomId: string; open: boolean; onClose: () => void }) {
+  const controller = useController()
+  const snap = useSnapshot()
+  const [copied, setCopied] = useState(false)
+  const room = snap.rooms.find((r) => r.id === roomId)
+  const secret = controller.roomSecret(roomId)
+  if (!secret || !room) return null
+  const invite: Parameters<typeof buildInviteLink>[1] = { secret }
+  if (snap.self) invite.inviterName = snap.self.profile.name
+  if (room.hasExplicitTitle) invite.title = room.title
+  const link = buildInviteLink(appBaseUrl(), invite)
+  const canShare = typeof navigator.share === 'function'
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      window.prompt('Copy this invite link', link)
+    }
+  }
+  const share = async () => {
+    try {
+      await navigator.share({ title: `Join ${room.title} on Sotto`, url: link })
+    } catch {
+      // user cancelled
+    }
+  }
+
+  return (
+    <Sheet open={open} onClose={onClose} title="Invite to chat">
+      <p className="mb-3 text-[15px] text-slate-600 dark:text-slate-300">
+        Send this link to the people you want in <strong className="text-slate-900 dark:text-white">{room.title}</strong>.
+        They tap it and they're in, with no sign-up.
+      </p>
+      <div
+        className="mb-4 rounded-xl bg-slate-100 p-3 font-mono text-xs break-all text-slate-700 select-all dark:bg-ink-900 dark:text-slate-300"
+        data-testid="invite-link"
+      >
+        {link}
+      </div>
+      <div className="flex gap-2">
+        <Button onClick={copy} className="flex-1" variant={canShare ? 'secondary' : 'primary'}>
+          <CopyIcon size={18} /> {copied ? 'Copied' : 'Copy link'}
+        </Button>
+        {canShare && (
+          <Button onClick={share} className="flex-1">
+            <ShareIcon size={18} /> Share
+          </Button>
+        )}
+      </div>
+      <p className="mt-4 flex gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+        <LockIcon size={18} className="mt-0.5 shrink-0" />
+        <span>
+          The link is the key. Anyone who has it can read this chat and join, now and later, and it can't be
+          revoked. Share it only with people you trust, ideally in a private message.
+        </span>
+      </p>
+    </Sheet>
+  )
+}
+
+export function NewChatSheet({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean
+  onClose: () => void
+  onCreated: (roomId: string) => void
+}) {
+  const controller = useController()
+  const [title, setTitle] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (open) setTitle('')
+  }, [open])
+  const create = async () => {
+    setBusy(true)
+    try {
+      const { roomId } = await controller.createRoom(title)
+      void controller.requestPersistence()
+      onCreated(roomId)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Sheet open={open} onClose={onClose} title="New chat">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void create()
+        }}
+      >
+        <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300" htmlFor="chat-title">
+          Group name <span className="font-normal text-slate-400">(optional)</span>
+        </label>
+        <input
+          id="chat-title"
+          value={title}
+          maxLength={LIMITS.roomTitleChars}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="e.g. Weekend plans"
+          className="mb-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20 dark:border-white/10 dark:bg-ink-900 dark:text-white"
+        />
+        <p className="mb-5 text-sm text-slate-500 dark:text-slate-400">
+          Leave it empty for a one-to-one chat. You'll get an invite link to send next.
+        </p>
+        <Button type="submit" className="w-full" disabled={busy}>
+          Create and get invite link
+        </Button>
+      </form>
+    </Sheet>
+  )
+}
+
+export function ProfileSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const controller = useController()
+  const snap = useSnapshot()
+  const current = snap.self?.profile
+  const [draft, setDraft] = useState<Profile | null>(null)
+  useEffect(() => {
+    if (open && current) setDraft(current)
+  }, [open, current])
+  if (!draft) return null
+  const valid = draft.name.trim().length > 0
+  const save = async () => {
+    if (!valid) return
+    await controller.updateProfile({ ...draft, name: draft.name.trim() })
+    onClose()
+  }
+  return (
+    <Sheet open={open} onClose={onClose} title="Your profile">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save()
+        }}
+      >
+        <div className="mb-4 flex justify-center">
+          <Avatar emoji={draft.emoji} color={draft.color} size={84} />
+        </div>
+        <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300" htmlFor="profile-name">
+          Name
+        </label>
+        <input
+          id="profile-name"
+          value={draft.name}
+          maxLength={LIMITS.displayNameChars}
+          onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+          className="mb-4 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20 dark:border-white/10 dark:bg-ink-900 dark:text-white"
+        />
+        <fieldset className="mb-4">
+          <legend className="mb-2 text-sm font-medium text-slate-600 dark:text-slate-300">Avatar</legend>
+          <div className="grid grid-cols-8 gap-1">
+            {AVATAR_EMOJIS.map((e) => (
+              <button
+                key={e}
+                type="button"
+                aria-label={`Avatar ${e}`}
+                aria-pressed={draft.emoji === e}
+                onClick={() => setDraft({ ...draft, emoji: e })}
+                className={`flex aspect-square items-center justify-center rounded-xl text-2xl transition ${draft.emoji === e ? 'bg-brand-100 ring-2 ring-brand-600 dark:bg-brand-800/40' : 'hover:bg-slate-100 dark:hover:bg-white/5'}`}
+              >
+                {e}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="mb-6">
+          <legend className="mb-2 text-sm font-medium text-slate-600 dark:text-slate-300">Colour</legend>
+          <div className="flex flex-wrap gap-2">
+            {AVATAR_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`Colour ${c}`}
+                aria-pressed={draft.color === c}
+                onClick={() => setDraft({ ...draft, color: c })}
+                className={`h-10 w-10 rounded-full transition ${draft.color === c ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white dark:ring-offset-ink-800' : ''}`}
+                style={{ backgroundColor: c }}
+              />
+            ))}
+          </div>
+        </fieldset>
+        <Button type="submit" className="w-full" disabled={!valid}>
+          Save
+        </Button>
+      </form>
+    </Sheet>
+  )
+}

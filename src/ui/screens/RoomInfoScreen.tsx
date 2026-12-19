@@ -1,0 +1,160 @@
+import { useEffect, useState } from 'react'
+import { safetyCode } from '../../crypto/identity'
+import { LIMITS } from '../../protocol/schema'
+import { useController, useSnapshot } from '../context'
+import { goBack, navigate } from '../router'
+import { Avatar, Button, IconButton, Section, Sheet, TopBar } from '../components/common'
+import { BackIcon, ShareIcon, ShieldIcon, TrashIcon } from '../components/icons'
+import { InviteSheet } from '../components/sheets'
+
+export function RoomInfoScreen({ roomId }: { roomId: string }) {
+  const snap = useSnapshot()
+  const controller = useController()
+  const room = snap.rooms.find((r) => r.id === roomId)
+  const [codes, setCodes] = useState<Record<string, string>>({})
+  const [title, setTitle] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [inviteOpen, setInviteOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+
+  const pubs = room?.members.map((m) => m.pub).join(',') ?? ''
+  useEffect(() => {
+    let cancelled = false
+    void Promise.all(pubs.split(',').filter(Boolean).map(async (p) => [p, await safetyCode(p)] as const)).then((pairs) => {
+      if (!cancelled) setCodes(Object.fromEntries(pairs))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [pubs])
+
+  if (!room) {
+    navigate({ name: 'home' }, { replace: true })
+    return null
+  }
+  const engine = controller.engine(roomId)
+
+  return (
+    <div className="h-app flex flex-col bg-slate-50 dark:bg-ink-900">
+      <TopBar>
+        <IconButton label="Back" onClick={() => goBack({ name: 'chat', roomId })}>
+          <BackIcon />
+        </IconButton>
+        <h1 className="flex-1 truncate px-1 text-lg font-semibold text-slate-900 dark:text-white">Chat details</h1>
+      </TopBar>
+      <main className="pl-safe pr-safe pb-safe flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-xl px-4 py-5">
+          <Section title="Name">
+            {editing ? (
+              <form
+                className="flex gap-2 py-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void engine?.setTitle(title).then(() => setEditing(false))
+                }}
+              >
+                <input
+                  autoFocus
+                  aria-label="Chat name"
+                  value={title}
+                  maxLength={LIMITS.roomTitleChars}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-base outline-none focus:border-brand-600 dark:border-white/10 dark:bg-ink-900 dark:text-white"
+                />
+                <Button type="submit">Save</Button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="flex min-h-12 w-full items-center justify-between py-2 text-left"
+                onClick={() => {
+                  setTitle(room.hasExplicitTitle ? room.title : '')
+                  setEditing(true)
+                }}
+              >
+                <span className="text-[16px] font-medium text-slate-900 dark:text-white">{room.title}</span>
+                <span className="text-sm font-semibold text-brand-700 dark:text-brand-500">Rename</span>
+              </button>
+            )}
+          </Section>
+
+          <Section title={`Members · ${room.members.length}`}>
+            <ul className="divide-y divide-slate-900/5 dark:divide-white/5">
+              {room.members.map((m) => (
+                <li key={m.pub} className="flex items-center gap-3 py-3">
+                  <Avatar emoji={m.emoji} color={m.color} size={40} online={m.online} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-medium text-slate-900 dark:text-slate-100">
+                      {m.name}
+                      {m.isSelf && <span className="text-slate-500"> (you)</span>}
+                    </span>
+                    <span className="block font-mono text-xs tracking-wider text-slate-500" title="Safety code">
+                      {codes[m.pub] ?? '…'}
+                    </span>
+                    {m.nameClash && (
+                      <span className="block text-xs text-amber-700 dark:text-amber-300">
+                        Another member uses this name. Compare safety codes.
+                      </span>
+                    )}
+                  </span>
+                  {!m.isSelf && (
+                    <span className={`text-xs ${m.online ? 'text-emerald-600' : 'text-slate-400'}`}>
+                      {m.online ? 'online' : 'offline'}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <div className="border-t border-slate-900/5 py-2 dark:border-white/5">
+              <Button variant="ghost" className="w-full" onClick={() => setInviteOpen(true)}>
+                <ShareIcon size={18} /> Invite people
+              </Button>
+            </div>
+          </Section>
+
+          <Section title="Security">
+            <div className="flex gap-3 py-3 text-sm text-slate-600 dark:text-slate-300">
+              <ShieldIcon size={20} className="mt-0.5 shrink-0 text-brand-700 dark:text-brand-500" />
+              <div className="space-y-2">
+                <p>
+                  Messages are end-to-end encrypted and signed by each sender. To be sure someone is who they say,
+                  compare their safety code with them in person or on a call.
+                </p>
+                <p>
+                  Everyone with the invite link can read this chat, including messages sent before they joined.
+                  Members can't be removed. To exclude someone, start a new chat.
+                </p>
+              </div>
+            </div>
+          </Section>
+
+          <Button variant="secondary" className="w-full !text-red-600" onClick={() => setConfirmDelete(true)}>
+            <TrashIcon size={18} /> Delete chat from this device
+          </Button>
+        </div>
+      </main>
+
+      <InviteSheet roomId={roomId} open={inviteOpen} onClose={() => setInviteOpen(false)} />
+      <Sheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete chat?">
+        <p className="mb-5 text-[15px] text-slate-600 dark:text-slate-300">
+          This removes the chat and its history from this device and stops relaying its messages. Other members
+          keep their copies. You can rejoin with the invite link, and history will sync back from anyone online.
+        </p>
+        <div className="flex gap-2">
+          <Button variant="secondary" className="flex-1" onClick={() => setConfirmDelete(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            className="flex-1"
+            onClick={() => {
+              void controller.deleteRoom(roomId).then(() => navigate({ name: 'home' }, { replace: true }))
+            }}
+          >
+            Delete
+          </Button>
+        </div>
+      </Sheet>
+    </div>
+  )
+}

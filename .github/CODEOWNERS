@@ -1,0 +1,11 @@
+# Changes to security-sensitive code need review from a maintainer other than
+# the author. Turn on "Require review from Code Owners" in branch protection
+# (Settings > Branches) for this to be enforced.
+/src/crypto/       @Khalil-Zaman
+/src/protocol/     @Khalil-Zaman
+/src/messaging/    @Khalil-Zaman
+/src/network/      @Khalil-Zaman
+/SECURITY.md       @Khalil-Zaman
+/vite.config.ts    @Khalil-Zaman
+/public/_headers   @Khalil-Zaman
+/vercel.json       @Khalil-Zaman

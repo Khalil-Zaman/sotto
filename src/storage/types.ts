@@ -1,0 +1,77 @@
+import type { Identity } from '../crypto/identity'
+import type { EventType, InnerEvent, SealedEvent } from '../protocol/schema'
+
+export interface Profile {
+  name: string
+  emoji: string
+  color: string
+}
+
+export interface Settings {
+  /** Send read receipts. Delivery receipts are always sent. */
+  readReceipts: boolean
+}
+
+export interface SelfRecord {
+  identity: Identity
+  profile: Profile
+  settings: Settings
+  createdAt: number
+}
+
+export interface RoomRecord {
+  id: string
+  /** the room secret from the invite fragment (base64url) */
+  secret: string
+  createdAt: number
+  /** last local activity, for sorting the conversation list */
+  lastActivity: number
+  /** last sequence number we used in this room */
+  seq: number
+  /** highest Lamport clock seen in this room */
+  lamport: number
+  /** local time the user last viewed the room */
+  lastReadAt: number
+  /** hint from the invite link, shown until the real title syncs */
+  inviteTitle?: string
+  inviterName?: string
+}
+
+/**
+ * One event as stored locally. A tombstone (gone=true) keeps only the
+ * coordinates of an expired or pruned event, so sync treats it as "held" and
+ * the content can never be re-imported from another peer.
+ */
+export interface StoredEvent {
+  id: string
+  room: string
+  from: string
+  seq: number
+  lamport: number
+  ts: number
+  type: EventType
+  receivedAt: number
+  exp?: number
+  sealed?: SealedEvent
+  inner?: InnerEvent
+  gone?: true
+  /** own events only: at least one peer confirmed it stored this event */
+  acked?: boolean
+}
+
+export interface Store {
+  loadSelf(): Promise<SelfRecord | undefined>
+  saveSelf(self: SelfRecord): Promise<void>
+
+  listRooms(): Promise<RoomRecord[]>
+  getRoom(id: string): Promise<RoomRecord | undefined>
+  putRoom(room: RoomRecord): Promise<void>
+  /** Removes the room and every event in it. */
+  deleteRoom(id: string): Promise<void>
+
+  getEvent(id: string): Promise<StoredEvent | undefined>
+  putEvent(event: StoredEvent): Promise<void>
+  roomEvents(roomId: string): Promise<StoredEvent[]>
+  findBySenderSeq(roomId: string, from: string, seq: number): Promise<StoredEvent | undefined>
+  markAcked(ids: string[]): Promise<string[]>
+}

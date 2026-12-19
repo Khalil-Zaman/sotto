@@ -1,0 +1,15 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      dev-tooling:
+        dependency-type: development
+    # Security-sensitive runtime packages are reviewed one at a time.
+    ignore: []
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

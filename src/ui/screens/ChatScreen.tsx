@@ -1,0 +1,611 @@
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { EngineStatus } from '../../messaging/engine'
+import type { MemberView, MessageView, RoomView } from '../../messaging/view'
+import { LIMITS } from '../../protocol/schema'
+import { useController, useSnapshot } from '../context'
+import { formatDayHeader, formatTime, linkify, sameDay } from '../format'
+import { clearInviteRequest, goBack, hasInviteRequest, navigate } from '../router'
+import { Avatar, Button, GroupAvatar, IconButton, Sheet, Spinner, TopBar } from '../components/common'
+import {
+  BackIcon,
+  CheckIcon,
+  ClockIcon,
+  CloseIcon,
+  CopyIcon,
+  DoubleCheckIcon,
+  InfoIcon,
+  ReplyIcon,
+  SendIcon,
+  ShareIcon,
+} from '../components/icons'
+import { InviteSheet, ProfileSheet } from '../components/sheets'
+
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
+
+export function ChatScreen({ roomId }: { roomId: string }) {
+  const snap = useSnapshot()
+  const controller = useController()
+  const room = snap.rooms.find((r) => r.id === roomId)
+  const status = snap.status[roomId]
+  const [inviteOpen, setInviteOpen] = useState(() => hasInviteRequest(roomId))
+  useEffect(() => clearInviteRequest(roomId), [roomId])
+  const [profileOpen, setProfileOpen] = useState(false)
+  const [replyTo, setReplyTo] = useState<MessageView | null>(null)
+  const [selected, setSelected] = useState<MessageView | null>(null)
+  const [infoFor, setInfoFor] = useState<MessageView | null>(null)
+
+  const engine = controller.engine(roomId)
+  const membersByPub = useMemo(() => new Map(room?.members.map((m) => [m.pub, m]) ?? []), [room?.members])
+
+  // Mark as read while the chat is on screen and the tab is visible.
+  const unread = room?.unread ?? 0
+  const lastId = room?.last?.id
+  useEffect(() => {
+    if (!engine || document.visibilityState !== 'visible') return
+    void engine.markRead()
+  }, [engine, unread, lastId])
+  useEffect(() => {
+    const onVis = () => document.visibilityState === 'visible' && void engine?.markRead()
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [engine])
+
+  if (!room || !engine) {
+    return (
+      <div className="h-app flex flex-col items-center justify-center gap-4 bg-slate-50 p-6 text-center dark:bg-ink-900">
+        <p className="text-slate-600 dark:text-slate-300">This chat isn't on this device.</p>
+        <Button onClick={() => navigate({ name: 'home' }, { replace: true })}>Go to chats</Button>
+      </div>
+    )
+  }
+
+  const others = room.members.filter((m) => !m.isSelf)
+
+  return (
+    <div className="h-app flex flex-col bg-slate-50 dark:bg-ink-900">
+      <TopBar>
+        <IconButton label="Back to chats" onClick={() => goBack()}>
+          <BackIcon />
+        </IconButton>
+        <button
+          type="button"
+          onClick={() => navigate({ name: 'info', roomId })}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-1 py-1 text-left hover:bg-slate-900/5 dark:hover:bg-white/5"
+          aria-label="Chat details"
+        >
+          <GroupAvatar members={others.length ? others : [{ emoji: '💬', color: '#0f766e' }]} size={40} />
+          <span className="min-w-0">
+            <span className="block truncate text-[16px] leading-tight font-semibold text-slate-900 dark:text-white" data-testid="chat-title">
+              {room.title}
+            </span>
+            <StatusLine room={room} status={status} />
+          </span>
+        </button>
+        <IconButton label="Invite people" onClick={() => setInviteOpen(true)}>
+          <ShareIcon size={20} />
+        </IconButton>
+      </TopBar>
+
+      {snap.isNewUser && snap.self && (
+        <div className="flex items-center gap-3 border-b border-brand-700/10 bg-brand-50 px-4 py-2.5 text-sm text-brand-800 dark:border-white/5 dark:bg-brand-800/20 dark:text-brand-100">
+          <Avatar emoji={snap.self.profile.emoji} color={snap.self.profile.color} size={28} />
+          <span className="flex-1">
+            You're <strong>{snap.self.profile.name}</strong> in this chat.
+          </span>
+          <button type="button" className="font-semibold underline" onClick={() => setProfileOpen(true)}>
+            Change
+          </button>
+          <button type="button" aria-label="Dismiss" onClick={() => controller.dismissNewUser()} className="p-1">
+            <CloseIcon size={16} />
+          </button>
+        </div>
+      )}
+
+      <MessageList
+        room={room}
+        membersByPub={membersByPub}
+        onSelect={setSelected}
+        onReact={(m, emoji, on) => void engine.react(m.id, emoji, on)}
+        empty={<EmptyChat room={room} status={status} onInvite={() => setInviteOpen(true)} />}
+      />
+
+      <Composer
+        roomId={roomId}
+        replyTo={replyTo}
+        membersByPub={membersByPub}
+        onCancelReply={() => setReplyTo(null)}
+        onSend={async (text) => {
+          const reply = replyTo?.id
+          setReplyTo(null)
+          await engine.sendChat(text, reply)
+        }}
+        onTyping={(on) => engine.setTyping(on)}
+      />
+
+      <MessageActions
+        message={selected}
+        onClose={() => setSelected(null)}
+        onReply={(m) => {
+          setReplyTo(m)
+          setSelected(null)
+          document.getElementById('composer-input')?.focus()
+        }}
+        onReact={(m, emoji) => {
+          const already = m.reactions.find((r) => r.emoji === emoji)?.mine ?? false
+          void engine.react(m.id, emoji, !already)
+          setSelected(null)
+        }}
+        onInfo={(m) => {
+          setInfoFor(m)
+          setSelected(null)
+        }}
+      />
+      <MessageInfo message={infoFor} members={room.members} onClose={() => setInfoFor(null)} />
+      <InviteSheet roomId={roomId} open={inviteOpen} onClose={() => setInviteOpen(false)} />
+      <ProfileSheet open={profileOpen} onClose={() => setProfileOpen(false)} />
+    </div>
+  )
+}
+
+function StatusLine({ room, status }: { room: RoomView; status: EngineStatus | undefined }) {
+  const names = (pubs: string[]) =>
+    pubs.map((p) => room.members.find((m) => m.pub === p)?.name ?? 'Someone').join(', ')
+  let text: string
+  let tone = 'text-slate-500 dark:text-slate-400'
+  const typing = status?.online.filter((p) => p.typing).map((p) => p.pub) ?? []
+  const online = status?.online.map((p) => p.pub) ?? []
+  if (typing.length) {
+    text = `${names(typing)} ${typing.length > 1 ? 'are' : 'is'} typing…`
+    tone = 'text-brand-700 dark:text-brand-500'
+  } else if (status?.syncing) {
+    text = 'Syncing missing messages…'
+    tone = 'text-brand-700 dark:text-brand-500'
+  } else if (!status?.joined) {
+    text = 'Connecting…'
+  } else if (online.length) {
+    text = room.members.length > 2 ? `${names(online)} online` : 'online'
+    tone = 'text-emerald-600 dark:text-emerald-400'
+  } else {
+    text = 'Nobody else online'
+  }
+  return (
+    <span className={`block truncate text-xs ${tone}`} data-testid="chat-status" aria-live="polite">
+      {text}
+    </span>
+  )
+}
+
+function EmptyChat({ room, status, onInvite }: { room: RoomView; status?: EngineStatus; onInvite: () => void }) {
+  const alone = room.members.length <= 1
+  return (
+    <div className="mx-auto my-auto flex max-w-xs flex-col items-center px-6 py-10 text-center">
+      <div className="mb-3 text-4xl">{alone ? '👋' : '✨'}</div>
+      <p className="mb-1 font-semibold text-slate-800 dark:text-slate-100">
+        {alone ? 'Invite someone to start' : 'Say hello'}
+      </p>
+      <p className="mb-5 text-sm text-slate-500 dark:text-slate-400">
+        {alone
+          ? 'Share the invite link. Messages you send now will be delivered when they join.'
+          : status?.online.length
+            ? 'Messages are end-to-end encrypted and go straight to their device.'
+            : 'Nobody else is online right now. Your messages will wait and send when someone opens the chat.'}
+      </p>
+      {alone && (
+        <Button onClick={onInvite}>
+          <ShareIcon size={18} /> Invite people
+        </Button>
+      )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ messages
+
+function MessageList({
+  room,
+  membersByPub,
+  onSelect,
+  onReact,
+  empty,
+}: {
+  room: RoomView
+  membersByPub: Map<string, MemberView>
+  onSelect: (m: MessageView) => void
+  onReact: (m: MessageView, emoji: string, on: boolean) => void
+  empty: React.ReactNode
+}) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+  const count = room.messages.length
+  const isGroup = room.members.length > 2
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [count, room.messages])
+
+  const onScroll = useCallback(() => {
+    const el = scroller.current
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+  }, [])
+
+  return (
+    <div
+      ref={scroller}
+      onScroll={onScroll}
+      className="chat-wallpaper pl-safe pr-safe flex flex-1 flex-col overflow-y-auto overscroll-contain"
+      role="log"
+      aria-label="Messages"
+    >
+      {count === 0 ? (
+        empty
+      ) : (
+        <div className="mx-auto mt-auto w-full max-w-3xl px-3 py-4">
+          <p className="mx-auto mb-4 max-w-xs rounded-lg bg-amber-100/80 px-3 py-1.5 text-center text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+            🔒 End-to-end encrypted. Stored only on members' devices.
+          </p>
+          {room.messages.map((m, i) => {
+            const prev = room.messages[i - 1]
+            const next = room.messages[i + 1]
+            const newDay = !prev || !sameDay(prev.ts, m.ts)
+            const firstOfRun = newDay || prev?.from !== m.from
+            const lastOfRun = !next || next.from !== m.from || !sameDay(next.ts, m.ts)
+            return (
+              <Fragment key={m.id}>
+                {newDay && (
+                  <div className="my-3 flex justify-center">
+                    <span className="rounded-lg bg-white/90 px-3 py-1 text-xs font-medium text-slate-600 shadow-sm dark:bg-ink-700 dark:text-slate-300">
+                      {formatDayHeader(m.ts)}
+                    </span>
+                  </div>
+                )}
+                <Bubble
+                  m={m}
+                  sender={membersByPub.get(m.from)}
+                  showName={isGroup && !m.mine && firstOfRun}
+                  tail={lastOfRun}
+                  membersByPub={membersByPub}
+                  onSelect={onSelect}
+                  onReact={onReact}
+                />
+              </Fragment>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Bubble({
+  m,
+  sender,
+  showName,
+  tail,
+  membersByPub,
+  onSelect,
+  onReact,
+}: {
+  m: MessageView
+  sender: MemberView | undefined
+  showName: boolean
+  tail: boolean
+  membersByPub: Map<string, MemberView>
+  onSelect: (m: MessageView) => void
+  onReact: (m: MessageView, emoji: string, on: boolean) => void
+}) {
+  const press = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const quoted = m.replyTo
+  const quotedSender = quoted?.from ? membersByPub.get(quoted.from) : undefined
+  return (
+    <div className={`flex ${m.mine ? 'justify-end' : 'justify-start'} ${tail ? 'mb-2' : 'mb-0.5'}`} data-testid="message">
+      <div className={`flex max-w-[85%] flex-col sm:max-w-[70%] ${m.mine ? 'items-end' : 'items-start'}`}>
+        <button
+          type="button"
+          onClick={() => onSelect(m)}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            onSelect(m)
+          }}
+          onTouchStart={() => {
+            press.current = setTimeout(() => onSelect(m), 450)
+          }}
+          onTouchEnd={() => press.current && clearTimeout(press.current)}
+          onTouchMove={() => press.current && clearTimeout(press.current)}
+          className={`relative rounded-2xl px-3 pt-1.5 pb-1 text-left shadow-sm transition active:brightness-95 ${
+            m.mine
+              ? `bg-brand-100 text-slate-900 dark:bg-brand-800 dark:text-white ${tail ? 'rounded-br-md' : ''}`
+              : `bg-white text-slate-900 dark:bg-ink-700 dark:text-slate-100 ${tail ? 'rounded-bl-md' : ''}`
+          }`}
+        >
+          {showName && sender && (
+            <span className="block text-[13px] font-semibold dark:brightness-150" style={{ color: sender.color }}>
+              {sender.name}
+              {sender.nameClash && <span className="ml-1 font-normal text-slate-400">· check identity</span>}
+            </span>
+          )}
+          {quoted && (
+            <span className="my-1 block rounded-lg border-l-4 border-brand-600 bg-slate-900/5 px-2 py-1 text-[13px] dark:bg-white/5">
+              <span className="block font-semibold text-brand-700 dark:text-brand-500">
+                {quotedSender ? (quotedSender.isSelf ? 'You' : quotedSender.name) : 'Message'}
+              </span>
+              <span className="line-clamp-2 text-slate-600 dark:text-slate-300">
+                {quoted.text ?? 'Original message not available on this device'}
+              </span>
+            </span>
+          )}
+          <span className="text-[15.5px] leading-snug break-words whitespace-pre-wrap" data-testid="message-text">
+            {linkify(m.text).map((part, i) =>
+              part.href ? (
+                <a
+                  key={i}
+                  href={part.href}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  className="text-sky-700 underline dark:text-sky-300"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {part.text}
+                </a>
+              ) : (
+                <Fragment key={i}>{part.text}</Fragment>
+              )
+            )}
+          </span>
+          <span className="float-right mt-1 ml-2 inline-flex translate-y-0.5 items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+            {formatTime(m.ts)}
+            {m.mine && <Ticks state={m.state} />}
+          </span>
+        </button>
+        {m.reactions.length > 0 && (
+          <div className="-mt-1 flex flex-wrap gap-1 px-1">
+            {m.reactions.map((r) => (
+              <button
+                key={r.emoji}
+                type="button"
+                onClick={() => onReact(m, r.emoji, !r.mine)}
+                aria-label={`${r.emoji} ${r.count}${r.mine ? ', including you' : ''}`}
+                className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-sm shadow-sm ring-1 ${r.mine ? 'bg-brand-50 ring-brand-600/40 dark:bg-brand-800/40' : 'bg-white ring-slate-900/10 dark:bg-ink-700 dark:ring-white/10'}`}
+              >
+                <span>{r.emoji}</span>
+                {r.count > 1 && <span className="text-xs text-slate-600 dark:text-slate-300">{r.count}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Ticks({ state }: { state: MessageView['state'] }) {
+  switch (state) {
+    case 'pending':
+      return <ClockIcon size={13} aria-label="Waiting to send" data-state="pending" />
+    case 'sent':
+      return <CheckIcon size={15} aria-label="Sent" data-state="sent" />
+    case 'delivered':
+      return <DoubleCheckIcon size={17} aria-label="Delivered" data-state="delivered" />
+    case 'read':
+      return <DoubleCheckIcon size={17} className="text-sky-500" aria-label="Read" data-state="read" />
+    default:
+      return null
+  }
+}
+
+// ------------------------------------------------------------------ composer
+
+function Composer({
+  roomId,
+  replyTo,
+  membersByPub,
+  onCancelReply,
+  onSend,
+  onTyping,
+}: {
+  roomId: string
+  replyTo: MessageView | null
+  membersByPub: Map<string, MemberView>
+  onCancelReply: () => void
+  onSend: (text: string) => Promise<void>
+  onTyping: (on: boolean) => void
+}) {
+  const draftKey = `sotto.draft.${roomId}`
+  const [text, setText] = useState(() => sessionStorage.getItem(draftKey) ?? '')
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const idle = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    sessionStorage.setItem(draftKey, text)
+  }, [draftKey, text])
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 160) + 'px'
+  }, [text])
+
+  const send = async () => {
+    const value = text.trim()
+    if (!value) return
+    setText('')
+    onTyping(false)
+    await onSend(value)
+    ref.current?.focus()
+  }
+
+  const isTouch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+  const replySender = replyTo ? membersByPub.get(replyTo.from) : undefined
+
+  return (
+    <div className="pb-safe pl-safe pr-safe border-t border-slate-900/5 bg-white/95 backdrop-blur dark:border-white/5 dark:bg-ink-800/95">
+      {replyTo && (
+        <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 pt-2">
+          <ReplyIcon size={18} className="shrink-0 text-brand-700 dark:text-brand-500" />
+          <div className="min-w-0 flex-1 rounded-lg border-l-4 border-brand-600 bg-slate-100 px-2 py-1 text-sm dark:bg-ink-900">
+            <span className="block font-semibold text-brand-700 dark:text-brand-500">
+              {replyTo.mine ? 'You' : (replySender?.name ?? 'Message')}
+            </span>
+            <span className="block truncate text-slate-600 dark:text-slate-300">{replyTo.text}</span>
+          </div>
+          <IconButton label="Cancel reply" onClick={onCancelReply}>
+            <CloseIcon size={18} />
+          </IconButton>
+        </div>
+      )}
+      <form
+        className="mx-auto flex max-w-3xl items-end gap-2 px-3 py-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void send()
+        }}
+      >
+        <textarea
+          id="composer-input"
+          ref={ref}
+          rows={1}
+          value={text}
+          maxLength={LIMITS.textChars}
+          placeholder="Message"
+          aria-label="Message"
+          enterKeyHint="send"
+          onChange={(e) => {
+            setText(e.target.value)
+            if (e.target.value) {
+              onTyping(true)
+              if (idle.current) clearTimeout(idle.current)
+              idle.current = setTimeout(() => onTyping(false), 4000)
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !isTouch && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void send()
+            }
+          }}
+          className="max-h-40 min-h-11 flex-1 resize-none rounded-3xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-base leading-snug text-slate-900 outline-none placeholder:text-slate-400 focus:border-brand-600 focus:bg-white dark:border-white/10 dark:bg-ink-900 dark:text-white dark:focus:bg-ink-900"
+        />
+        <button
+          type="submit"
+          aria-label="Send"
+          disabled={!text.trim()}
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-700 text-white transition enabled:active:scale-90 disabled:opacity-40 dark:bg-brand-600"
+        >
+          <SendIcon size={20} />
+        </button>
+      </form>
+    </div>
+  )
+}
+
+// --------------------------------------------------------- message actions
+
+function MessageActions({
+  message,
+  onClose,
+  onReply,
+  onReact,
+  onInfo,
+}: {
+  message: MessageView | null
+  onClose: () => void
+  onReply: (m: MessageView) => void
+  onReact: (m: MessageView, emoji: string) => void
+  onInfo: (m: MessageView) => void
+}) {
+  if (!message) return null
+  const copy = async () => {
+    await navigator.clipboard?.writeText(message.text).catch(() => undefined)
+    onClose()
+  }
+  return (
+    <Sheet open onClose={onClose} title="Message">
+      <p className="mb-4 line-clamp-3 rounded-xl bg-slate-100 px-3 py-2 text-sm text-slate-700 dark:bg-ink-900 dark:text-slate-300">
+        {message.text}
+      </p>
+      <div className="mb-4 flex justify-between" role="group" aria-label="React">
+        {QUICK_REACTIONS.map((e) => {
+          const mine = message.reactions.find((r) => r.emoji === e)?.mine
+          return (
+            <button
+              key={e}
+              type="button"
+              aria-label={`React ${e}`}
+              aria-pressed={mine ?? false}
+              onClick={() => onReact(message, e)}
+              className={`flex h-12 w-12 items-center justify-center rounded-full text-2xl transition active:scale-90 ${mine ? 'bg-brand-100 dark:bg-brand-800/50' : 'hover:bg-slate-100 dark:hover:bg-white/10'}`}
+            >
+              {e}
+            </button>
+          )
+        })}
+      </div>
+      <div className="divide-y divide-slate-900/5 dark:divide-white/5">
+        <ActionRow icon={<ReplyIcon size={20} />} label="Reply" onClick={() => onReply(message)} />
+        <ActionRow icon={<CopyIcon size={20} />} label="Copy text" onClick={copy} />
+        {message.mine && <ActionRow icon={<InfoIcon size={20} />} label="Delivery info" onClick={() => onInfo(message)} />}
+      </div>
+    </Sheet>
+  )
+}
+
+function ActionRow({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-h-12 w-full items-center gap-3 py-2 text-left text-[15px] text-slate-900 dark:text-slate-100"
+    >
+      <span className="text-slate-500">{icon}</span>
+      {label}
+    </button>
+  )
+}
+
+function MessageInfo({
+  message,
+  members,
+  onClose,
+}: {
+  message: MessageView | null
+  members: MemberView[]
+  onClose: () => void
+}) {
+  if (!message) return null
+  const others = members.filter((m) => !m.isSelf)
+  const row = (m: MemberView) => {
+    const read = message.readBy.includes(m.pub)
+    const delivered = read || message.deliveredTo.includes(m.pub)
+    return (
+      <li key={m.pub} className="flex items-center gap-3 py-2">
+        <Avatar emoji={m.emoji} color={m.color} size={32} />
+        <span className="flex-1 text-[15px] text-slate-900 dark:text-slate-100">{m.name}</span>
+        <span className={`text-sm ${read ? 'text-sky-600' : delivered ? 'text-slate-600 dark:text-slate-300' : 'text-slate-400'}`}>
+          {read ? 'Read' : delivered ? 'Delivered' : 'Not yet'}
+        </span>
+      </li>
+    )
+  }
+  return (
+    <Sheet open onClose={onClose} title="Delivery info">
+      <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">
+        {message.state === 'pending'
+          ? 'Waiting to send: nobody in this chat has received it yet. It will go out automatically when someone is online.'
+          : message.state === 'sent'
+            ? 'Stored on at least one other device. Each person below confirms delivery themselves.'
+            : 'Confirmed by signed receipts from each device.'}
+      </p>
+      {others.length ? (
+        <ul className="divide-y divide-slate-900/5 dark:divide-white/5">{others.map(row)}</ul>
+      ) : (
+        <p className="text-sm text-slate-500">Nobody else has joined yet.</p>
+      )}
+      {message.state === 'pending' && (
+        <p className="mt-3 flex items-center gap-2 text-sm text-slate-500">
+          <Spinner size={14} /> Will retry automatically
+        </p>
+      )}
+    </Sheet>
+  )
+}

@@ -1,0 +1,67 @@
+# Security
+
+Sotto v0 is a proof of concept that **has not been independently reviewed**. Treat it as
+experimental. This document says plainly what it protects and what it doesn't.
+
+## Reporting a vulnerability
+
+Please use GitHub's private vulnerability reporting (Security tab → "Report a vulnerability") rather
+than a public issue. Include steps to reproduce and the commit you tested.
+
+## What is protected
+
+| Threat | Protection |
+| --- | --- |
+| Static host, Nostr relays, STUN servers reading messages | All messages are AES-256-GCM encrypted with a key that only exists in invite links and on members' devices. Relays only carry connection offers, themselves encrypted with a separate derived password. |
+| Someone without the link joining | They can't decrypt the encrypted signalling, so they can't connect, and they couldn't read or forge events anyway. |
+| A member impersonating another member | Every event is signed with the sender's Ed25519 key, and the signature is checked after decryption. Display names are not identity: compare **safety codes** (chat details) to verify a person. The UI flags two members with the same name. |
+| Tampering or replay in transit | AEAD plus content-addressed IDs. Duplicates are ignored. A second event with the same `(sender, seq)` is rejected (equivocation). Events dated over an hour in the future are rejected. |
+| Malicious peers sending junk | Strict schema validation with size limits on every frame and event, bounded batch sizes and per-room storage caps. Message text is rendered as text (React), links only for `http(s)`, with a strict Content Security Policy and no inline scripts. |
+| Invite secret leaking via the server or history | The secret is in the URL fragment (never sent to servers), removed from the address bar and history after import, and not logged. There's no analytics. |
+
+## Known limitations (by design in v0)
+
+- **The invite link is the membership.** Anyone who gets the link, even years later, can join and
+  read the **entire history** that any member still holds. Links can't be revoked and members can't
+  be removed. To exclude someone, start a new chat.
+- **No forward secrecy or post-compromise security.** One static key per room. If a member's device
+  or the link is compromised, all past and future messages in that room are exposed. A
+  Signal/MLS-style ratchet is on the roadmap.
+- **Compromised devices.** Messages and keys are stored unencrypted in the browser's IndexedDB
+  (protected only by the OS and browser profile). Malware or anyone with access to the unlocked
+  browser profile can read them. A malicious browser extension can read everything.
+- **Metadata.** Members see each other's IP addresses (inherent to WebRTC without TURN). Relays see
+  which IP addresses look for the same hashed room topic and when. The room ID is visible to peers.
+  Message sizes and timing are visible on the network.
+- **Disappearing messages are best effort.** Expiry is enforced by honest clients only. A modified
+  client, a screenshot or a backup can keep anything.
+- **Same identity on two devices.** Unsupported. Restoring a backup on a second device while the
+  first is still active causes sequence conflicts, and the later conflicting events are rejected.
+- **Supply chain.** Users run whatever JavaScript the host serves. A compromised host, CDN or npm
+  dependency could ship code that leaks keys. Pin and review dependencies (see
+  [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)), self-host if you can, and treat hosting credentials
+  as sensitive.
+- **Denial of service.** Public relays can be blocked, rate-limited or offline. A member can flood a
+  room within the per-room storage cap.
+- **The dev relay (`tools/dev-relay.mjs`) doesn't verify Nostr signatures.** It's for local testing
+  only and must never face the internet.
+
+## Cryptographic choices
+
+| Purpose | Algorithm | Implementation |
+| --- | --- | --- |
+| Signatures | Ed25519 | `@noble/curves` (widely used pure JS, the same on every browser) |
+| Message encryption | AES-256-GCM, 96-bit random nonce | WebCrypto |
+| Key derivation | HKDF-SHA256 with domain-separated labels | WebCrypto |
+| Hashing / IDs | SHA-256 | WebCrypto |
+| Randomness | `crypto.getRandomValues` | browser CSPRNG |
+| Signalling encryption | AES-GCM, PBKDF2-SHA256 (600k iterations) from our derived password | Trystero |
+
+Random 96-bit nonces under one key are safe up to roughly 2^32 messages per room, far above v0's
+storage bound.
+
+## Review policy
+
+Changes under `src/crypto`, `src/protocol`, `src/messaging`, `src/network`, the CSP or headers need
+review by someone other than the author (`.github/CODEOWNERS`; enable "Require review from Code Owners"
+in branch protection). AI-generated changes to these areas need the same human review.

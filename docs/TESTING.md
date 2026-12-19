@@ -1,0 +1,73 @@
+# Verification
+
+Three kinds of evidence, kept separate on purpose. Nothing here claims more than was actually run.
+
+## 1. Simulated (Vitest, Node, in-memory network)
+
+`npm test` runs 49 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
+shuffle delivery order and block specific peer pairs.
+
+| Area | What's proven | File |
+| --- | --- | --- |
+| Encryption | round-trip; sender, type and text absent from the envelope; wrong key fails | `crypto/crypto.test.ts` |
+| Tampering | flipped ciphertext caught by the id check; recomputed id still caught by AES-GCM; envelope moved to another room rejected | `crypto/crypto.test.ts` |
+| Authentication | a member re-encrypting a signed payload under another member's name is rejected; hello proofs bound to the transport id | `crypto/crypto.test.ts`, `messaging/engine.test.ts` |
+| Schema | strict validators: unknown fields and types, sizes, control characters, emoji, colours, frame shapes | `protocol/schema.test.ts` |
+| Sync algorithm | summaries with gaps, exact missing sets, tombstones counted as held | `messaging/sync.test.ts` |
+| Backoff | exponential growth, jitter, floor, reset | `messaging/sync.test.ts` |
+| Two peers | messages, profiles, acks; pending → sent → delivered → read only on evidence; read receipts can be turned off | `messaging/engine.test.ts` |
+| Three-device gossip | A sends while B is offline → C holds it → A leaves → B wakes and gets it from C → A later learns B's receipt via C | `messaging/engine.test.ts` |
+| Partial mesh | B has no path to A (blocked pair) and still gets live messages via C | `messaging/engine.test.ts` |
+| Duplicates and loops | 5-peer mesh: each message stored once, traffic settles | `messaging/engine.test.ts` |
+| Out of order | shuffled delivery, 30 messages from 2 senders: all 3 devices converge to the same order | `messaging/engine.test.ts` |
+| Durability | outbox survives an engine restart and flushes when a peer appears; sequence numbers stay monotonic across restarts | `messaging/engine.test.ts` |
+| Untrusted input | garbage frames, wrong-key envelopes, replays, equivocation, future timestamps | `messaging/engine.test.ts` |
+| Expiry | expired messages are removed, are not re-imported from a stale peer, and never reach a new peer | `messaging/engine.test.ts` |
+| Storage | the same contract tests against MemoryStore and IndexedDB (fake-indexeddb) | `storage/store.test.ts` |
+
+## 2. Automated browser tests (Playwright, real Chromium, real WebRTC)
+
+`npm run e2e` builds the production bundle and serves it next to a local Nostr relay
+(`tools/dev-relay.mjs`). STUN is off, so peers connect over host candidates on one machine. Each
+person is an isolated browser context with its own IndexedDB. Every test runs twice: at a 1280×800
+desktop viewport and with Chromium's Pixel 7 phone emulation. **12 tests, all passing at the time
+of writing.**
+
+| Test | Covers |
+| --- | --- |
+| two people | invite link join; secret removed from URL; presence; real-time text; read ticks; typing indicator; quoted reply; reaction; HTML shown as text |
+| three devices | the full store-and-forward story above, through the real UI, with tabs actually closed and reopened |
+| offline queue | message sent alone stays pending through a page reload, then flushes when a peer joins |
+| persistence | history survives reload; damaged invite links are refused with a clear message |
+| static build | CSP meta present and strict; manifest installable; service worker served |
+| single tab | a second tab is blocked and can take over |
+
+`npm run bench` measures 2, 5, 10 and 20 peers: see [BENCHMARKS.md](BENCHMARKS.md).
+
+## 3. Physical devices and real networks: **not yet performed**
+
+None of the following has been verified. Each needs a person with the devices:
+
+- [ ] Android Chrome ↔ desktop Chrome over the internet with the **public** Nostr relays
+- [ ] iPhone Safari (browser and installed to Home Screen) ↔ any other device
+- [ ] Two phones on different mobile networks (carrier NAT, where failures without TURN are expected)
+- [ ] App backgrounded and foregrounded on iOS and Android: reconnect and sync on resume
+- [ ] Install as a PWA on Android and iOS; offline launch of the app shell; update prompt
+- [ ] Firefox desktop and Android
+- [ ] Storage persistence prompts and behaviour per browser
+- [ ] Screen reader pass (VoiceOver, TalkBack)
+
+### How to run the physical checklist
+
+1. Deploy a build (see README) or run `npm run dev -- --host` on your LAN.
+2. On each device open the site, create or join a chat, and work through the list above.
+3. Record device, OS and browser versions, network type, pass or fail, and notes in a new section
+   below. Never mark an item passed unless you ran it.
+
+## Not covered by any test yet
+
+- Real public-relay behaviour (rate limits, relay churn, latency). This environment can't reach public
+  relays.
+- Reconnection after a real network change (Wi-Fi ↔ cellular). The backoff logic is unit-tested and
+  resume hooks exist, but the end-to-end behaviour hasn't been observed.
+- The PWA update flow and offline shell in a real installed app.
