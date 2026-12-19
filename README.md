@@ -90,8 +90,8 @@ needed (routing uses the URL fragment).
 - **Cloudflare Pages / Netlify:** build command `npm run build`, output directory `dist`.
   `public/_headers` adds security headers.
 - **Vercel:** import the repo. `vercel.json` sets the build and headers.
-- **GitHub Pages:** Settings → Pages → Source: GitHub Actions, then run the "Deploy to GitHub Pages"
-  workflow from the Actions tab.
+- **GitHub Pages:** Settings → Pages → Source: GitHub Actions. Every push to `main` then deploys
+  (or run "Deploy to GitHub Pages" from the Actions tab).
 
 Optional build settings (custom relays, STUN, TURN, base path) are in [.env.example](.env.example).
 

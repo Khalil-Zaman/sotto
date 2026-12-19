@@ -1,8 +1,10 @@
-# Optional free hosting on GitHub Pages. Run it from the Actions tab after
-# enabling Pages (Settings > Pages > Source: GitHub Actions).
+# Free hosting on GitHub Pages. Requires Settings > Pages > Source: GitHub Actions.
+# Deploys every push to main, or run it by hand from the Actions tab.
 name: Deploy to GitHub Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +28,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/configure-pages@v5
       - run: npm ci
       - run: npm test
       - run: npm run build
