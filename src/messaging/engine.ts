@@ -33,6 +33,7 @@ import {
 import type { RoomTransport, TransportFactory, TransportIssue } from '../network/transport'
 import type { OpenedDirect, RoomRecord, SelfRecord, Store, StoredEvent } from '../storage/types'
 import { Backoff } from './backoff'
+import { seedShare } from './cards'
 import { buildSummary, chunk, missingFrom } from './sync'
 
 export interface EngineDeps {
@@ -475,6 +476,11 @@ export class RoomEngine {
     if (s.to !== record.from) return
     await this.rememberOpened(snap.exp === undefined ? { id: target, by: record.from } : { id: target, by: record.from, exp: snap.exp })
     if (s.mode === 'once' || s.mode === 'ten') await this.bury(s.parts)
+  }
+
+  /** This device's fair-deal contribution for a card round (see cards.ts). */
+  cardSeed(round: string): string {
+    return seedShare(this.identity, round)
   }
 
   sendChat(text: string, replyTo?: string): Promise<StoredEvent> {

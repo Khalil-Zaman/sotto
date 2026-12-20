@@ -18,7 +18,7 @@ shuffle delivery order and block specific peer pairs.
 | Sync algorithm | summaries with gaps, exact missing sets, tombstones counted as held | `messaging/sync.test.ts` |
 | Long history | 3,000 events sync despite a missing first sequence and capped summaries | `messaging/sync.test.ts` |
 | Recovery | Rejoin after deletion, stale counter recovery and failed transaction rollback | `messaging/engine.test.ts`, `storage/store.test.ts` |
-| Cards | 45 complete deals across 3–5 seats, legal plays, late joins, forged turns, wild suits, burns, passes and blind flips | `messaging/cards.test.ts` |
+| Cards | 45 complete deals across 3–5 seats, legal plays, late joins, forged turns, seed shares and deal-ID independence, deterministic reshuffles, wild suits, burns, passes and blind flips | `messaging/cards.test.ts` |
 | Room games | Legal turns, competing replies, draws, wins, gravity and full columns | `messaging/games.test.ts` |
 | Backoff | exponential growth, jitter, floor, reset | `messaging/sync.test.ts` |
 | Two peers | messages, profiles, acks; pending → sent → delivered → read only on evidence; read receipts can be turned off | `messaging/engine.test.ts` |

@@ -8,7 +8,7 @@ test('three people join and play all card tables, then resume after reload', asy
   await Promise.all(people.slice(1).map(p => openInvite(p, link)))
   const dialog = (p: typeof host) => p.page.getByRole('dialog')
   const action = (p: typeof host, name: string | RegExp) => dialog(p).getByRole('button', { name })
-  for (const game of ['Shithead', 'Presidents', 'Crazy Eights']) {
+  for (const game of ['Palace', 'Presidents', 'Crazy Eights']) {
     await host.page.getByRole('button', { name: 'Games', exact: true }).click()
     await action(host, new RegExp(game + '.*Start')).click()
     await expect(action(host, 'Deal cards')).toBeDisabled()

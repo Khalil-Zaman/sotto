@@ -385,3 +385,21 @@ it('repairs stale room clocks left by an interrupted legacy write', async () => 
   expect(profile?.type).toBe('profile')
   expect(profile!.lamport).toBeGreaterThan(old.lamport)
 })
+
+describe('game moves', () => {
+  it('keeps a move that lost an offline race in the game history, marked as not counted', async () => {
+    const hub = new MemoryHub()
+    const secret = newRoomSecret()
+    const roomId = await roomIdFromSecret(secret)
+    const alice = device('Alice')
+    await bringOnline(alice, hub, secret)
+    const invite = await alice.engine!.sendChat('🎲 Noughts and Crosses · Tap to play')
+    // Two moves for the same turn, as two of Alice's offline devices might produce.
+    const first = await alice.engine!.sendChat('🎲 X at A1', invite.id)
+    const second = await alice.engine!.sendChat('🎲 X at B2', invite.id)
+    const view = await viewOf(alice, roomId)
+    const log = view.gameLog.get(invite.id)!
+    expect(log.map(m => [m.id, !!m.superseded])).toEqual([[first.id, false], [second.id, true]])
+    expect(view.messages.map(m => m.id)).toEqual([invite.id])
+  })
+})

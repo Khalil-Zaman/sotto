@@ -219,8 +219,24 @@ to remain playable, so pruning the invitation or an earlier move can end the rou
 `messaging/cards.ts` uses the same signed chat and reply fields. Join messages reply directly to
 the invitation. The host's deal names two to four distinct join message IDs from this invitation
 and replies to the last. This freezes seats despite out-of-order joins. Missing joins delay replay
-until they arrive. A Fisher-Yates shuffle seeded by the deal ID gives every device the same deck.
-This is casual play. Room members can reproduce the hands, including face-down cards.
+until they arrive.
+
+Every seated player contributes a seed share: an Ed25519 signature over
+`sotto/v1/cards-seed\n<round id>`. Joins carry theirs (`🎲 Joined the table · <share>`) and the deal
+carries the host's (`… · Seed <share>`). Replay verifies each share against the sender's key and
+ignores joins or deals with a bad one. The deck seed is SHA-256 over
+`sotto/v1/cards-deck`, the round ID and the shares in seat order. Ed25519 signatures are
+deterministic, so nobody can reroll their share, and nobody can predict another player's share
+without their key. Message IDs no longer affect the deal, so neither the host nor a drawing player
+can regenerate messages until a favourable shuffle appears. Pile recycles use the deck seed plus a
+counter. The host can still pick which of several waiting joins to seat, which changes the deal,
+but can't otherwise steer it.
+
+This is fair dealing, not secret dealing. Room members can reproduce the hands, including
+face-down cards. Hidden hands would need a dealer-free scheme such as SRA mental poker.
+
+A 🎲 reply into a game that replay doesn't accept (usually a second move for the same turn after an
+offline fork) stays in that game's history, marked `superseded`, instead of appearing in chat.
 
 Each action must reply to the last accepted action and come from the current seat. Replay compares
 the text to the exact legal options for that hand. Draws, pile recycling, failed flips, automatic

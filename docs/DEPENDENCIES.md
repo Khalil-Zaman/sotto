@@ -18,6 +18,7 @@ origin and `wss:` (or exactly the configured relays at build time).
 | --- | --- | --- | --- |
 | `trystero` (+ `@trystero-p2p/core`, `@trystero-p2p/nostr`, `@noble/secp256k1`) | 0.27.0, pinned exactly | relay discovery, encrypted signalling, WebRTC setup, chunking | biggest trust dependency after the browser; review diffs before upgrading |
 | `@noble/curves` | ^2.5 | Ed25519 signatures, X25519 for direct snaps and Schnorr for Nostr and Blossom | browser bundle |
+| `@noble/hashes` | ^2.5 | synchronous SHA-256 for the card deck seed (already a dependency of `@noble/curves`) | browser bundle |
 | `idb` | ^8 | small promise wrapper around IndexedDB | |
 | `react`, `react-dom` | ^19 | UI | |
 

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { applyPlay, cardInvite, cardKinds, count, deal, dealText, joinText, options, playText, replayCards } from './cards'
+import { generateIdentity, type Identity } from '../crypto/identity'
+import { applyPlay, cardInvite, cardKinds, count, deal, dealText, joinText, options, playText, replayCards, seedShare } from './cards'
+
+const people = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map(n => [n, generateIdentity()])) as Record<string, Identity>
+const pub = (n: string) => people[n]!.publicKey
+const share = (n: string, round: string) => seedShare(people[n]!, round)
 
 describe.each(cardKinds)('%s', kind => {
   it.each([3, 4, 5])('plays complete deals with %i seats', n => {
@@ -9,7 +14,7 @@ describe.each(cardKinds)('%s', kind => {
       for (let i = 0; i < 1200 && !t.winners.length; i++) {
         const actions = options(t)
         const choice = actions[(seed * 7 + i * 31) % actions.length]!
-        expect(applyPlay(t, playText(choice), String(i))).toBe(true)
+        expect(applyPlay(t, playText(choice))).toBe(true)
         const cards = [...t.seats.flatMap(s => [...s.hand, ...s.up, ...s.down]), ...t.stock, ...t.pile]
         expect(new Set(cards).size).toBe(cards.length)
       }
@@ -19,20 +24,20 @@ describe.each(cardKinds)('%s', kind => {
     }
   })
   it('checks seats, host, turn, parent and ownership on replay', () => {
-    const log = [{ id: '0', from: 'a', text: cardInvite(kind), replyTo: undefined as {id: string} | undefined }]
-    const add = (from: string, text: string, parent: string) => log.push({ id: String(log.length), from, text, replyTo: {id: parent} })
+    const log = [{ id: '0', from: pub('a'), text: cardInvite(kind), replyTo: undefined as {id: string} | undefined }]
+    const add = (from: string, text: string, parent: string) => log.push({ id: String(log.length), from: pub(from), text, replyTo: {id: parent} })
     const get = () => replayCards(log).rounds.get('0')!
-    add('a', joinText, '0')
-    add('b', joinText, '0')
-    add('a', dealText(['2']), '2')
-    add('c', joinText, '0')
-    add('c', dealText(['2', '4']), '4')
+    add('a', joinText(share('a', '0')), '0')
+    add('b', joinText(share('b', '0')), '0')
+    add('a', dealText(['2'], share('a', '0')), '2')
+    add('c', joinText(share('c', '0')), '0')
+    add('c', dealText(['2', '4'], share('c', '0')), '4')
     expect(get().table).toBeUndefined()
-    add('a', dealText(['2', '4']), '4')
+    add('a', dealText(['2', '4'], share('a', '0')), '4')
     const r = get()
-    const player = r.players[r.table!.current]!
+    const player = Object.keys(people).find(n => pub(n) === r.players[r.table!.current])!
     const text = playText(options(r.table!)[0]!)
-    add('d', joinText, '0')
+    add('d', joinText(share('d', '0')), '0')
     add('d', text, '6')
     add(player, '🎲 Played 3♣ 5♣', '6')
     add(player, text, '4')
@@ -44,21 +49,63 @@ describe.each(cardKinds)('%s', kind => {
 })
 
 it('keeps the same seats and hands after a delayed join sorts before the deal', () => {
-  const invite = { id: 'start', from: 'a', text: cardInvite('eights') }
-  const join = (id: string) => ({ id, from: id, text: joinText, replyTo: { id: invite.id } })
-  const start = { id: 'deal', from: 'a', text: dealText(['b', 'c']), replyTo: { id: 'c' } }
+  const invite = { id: 'start', from: pub('a'), text: cardInvite('eights') }
+  const join = (n: string) => ({ id: n, from: pub(n), text: joinText(share(n, 'start')), replyTo: { id: invite.id } })
+  const start = { id: 'deal', from: pub('a'), text: dealText(['b', 'c'], share('a', 'start')), replyTo: { id: 'c' } }
   const before = replayCards([invite, join('b'), join('c'), start])
   const after = replayCards([invite, ...['d','e','f','b','c'].map(join), start])
   expect(after.rounds).toEqual(before.rounds)
   expect(replayCards([invite, join('d'), join('c'), start]).rounds.get('start')?.table).toBeUndefined()
 })
 
+describe('fair dealing', () => {
+  const invite = { id: 'round', from: pub('a'), text: cardInvite('eights') }
+  const join = (n: string, text = joinText(share(n, 'round'))) => ({ id: n, from: pub(n), text, replyTo: { id: 'round' } })
+  const dealt = (id: string, seed = share('a', 'round')) =>
+    replayCards([invite, join('b'), join('c'), { id, from: pub('a'), text: dealText(['b', 'c'], seed), replyTo: { id: 'c' } }])
+      .rounds.get('round')!.table
+
+  it('gives the same deal whatever ID the deal message gets', () => {
+    const first = dealt('deal-1')
+    expect(first).toBeDefined()
+    for (const id of ['deal-2', 'deal-3', 'x']) expect(dealt(id)).toEqual(first)
+  })
+
+  it('depends on every player, so a different seat changes the deal', () => {
+    const other = replayCards([invite, join('b'), join('d'),
+      { id: 'deal', from: pub('a'), text: dealText(['b', 'd'], share('a', 'round')), replyTo: { id: 'd' } }]).rounds.get('round')!.table
+    expect(other!.seats).not.toEqual(dealt('deal')!.seats)
+  })
+
+  it('rejects forged, copied or wrong-round seed shares', () => {
+    expect(dealt('deal', share('b', 'round'))).toBeUndefined()
+    expect(dealt('deal', share('a', 'other'))).toBeUndefined()
+    const copied = replayCards([invite, join('b'), join('c', joinText(share('b', 'round')))]).rounds.get('round')!
+    expect(copied.players).toEqual([pub('a'), pub('b')])
+    expect(replayCards([invite, join('b', '🎲 Joined the table')]).rounds.get('round')!.players).toEqual([pub('a')])
+  })
+
+  it('reshuffles the discard pile the same way on every device', () => {
+    const run = () => {
+      const t = deal('eights', 3, 'fixed')
+      t.stock = []
+      t.pile = [0, 1, 2, 3, 5]
+      t.suit = 0
+      t.seats[t.current]!.hand = [50]
+      expect(applyPlay(t, '🎲 Drew a card')).toBe(true)
+      return t
+    }
+    expect(run()).toEqual(run())
+    expect(run().shuffles).toBe(1)
+  })
+})
+
 it('makes suit choice mandatory for an eight and honours the selected suit', () => {
   const t = deal('eights', 3, 'wild')
   t.seats[0]!.hand = [20, 1]
   t.seats[1]!.hand = [0, 3]
-  expect(applyPlay(t, '🎲 Played 8♣', '1')).toBe(false)
-  expect(applyPlay(t, '🎲 Played 8♣ · chose ♠', '2')).toBe(true)
+  expect(applyPlay(t, '🎲 Played 8♣')).toBe(false)
+  expect(applyPlay(t, '🎲 Played 8♣ · chose ♠')).toBe(true)
   expect(options(t).map(playText)).toEqual(['🎲 Played 3♠'])
 })
 
@@ -67,10 +114,10 @@ it('requires a higher matching pair, then resets the lead after passes', () => {
   t.current = 0
   t.seats[0]!.hand = [4, 5, 10]
   t.seats[1]!.hand = [0, 1, 8, 9]
-  expect(applyPlay(t, '🎲 Played 4♣ 4♦', '1')).toBe(true)
+  expect(applyPlay(t, '🎲 Played 4♣ 4♦')).toBe(true)
   expect(options(t).map(playText)).toEqual(['🎲 Played 5♣ 5♦', '🎲 Passed'])
-  applyPlay(t, '🎲 Passed', '2')
-  applyPlay(t, '🎲 Passed', '3')
+  applyPlay(t, '🎲 Passed')
+  applyPlay(t, '🎲 Passed')
   expect(t.current).toBe(0)
   expect(t.pile).toEqual([])
   expect(t.passed).toEqual([])
@@ -81,11 +128,11 @@ it('burns on tens and moves a failed blind flip into the hand with the pile', ()
   t.stock = []
   t.seats[0] = { hand: [28, 44], up: [], down: [0] }
   t.seats[1] = { hand: [], up: [], down: [1] }
-  expect(applyPlay(t, '🎲 Played 10♣', '1')).toBe(true)
+  expect(applyPlay(t, '🎲 Played 10♣')).toBe(true)
   expect(t.current).toBe(0)
   expect(t.pile).toEqual([])
-  applyPlay(t, '🎲 Played A♣', '2')
-  applyPlay(t, '🎲 Flipped card 1', '3')
+  applyPlay(t, '🎲 Played A♣')
+  applyPlay(t, '🎲 Flipped card 1')
   expect(t.seats[1]!.hand).toEqual([1, 44])
   expect(t.pile).toEqual([])
 })
