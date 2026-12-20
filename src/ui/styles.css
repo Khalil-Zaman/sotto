@@ -115,3 +115,34 @@ body {
 .dark .room-nav button { color: #cbd5e1; }
 .dark .room-nav button[aria-current] { color: #99f6e4; }
 .dark .studio-button, .dark .room-input { background: #1a2c30; }
+
+.strategy-board {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  overflow: hidden;
+  border: 4px solid #17433f;
+  border-radius: 12px;
+  box-shadow: 0 3px 10px #082b2722;
+}
+.strategy-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  width: 100%;
+  background: #f2eedb;
+  color: #39635a;
+  touch-action: manipulation;
+}
+.strategy-cell.deep { background: #518579; color: #fff8e6; }
+.strategy-cell svg { position: absolute; width: 90%; height: 90%; }
+.strategy-cell small { position: absolute; font-size: 9px; font-weight: 700; line-height: 1.2; }
+.strategy-cell.recent { box-shadow: inset 0 0 0 50px #f7cd4659; }
+.strategy-cell.must-jump { box-shadow: inset 0 0 0 3px #f5ce61; }
+.strategy-cell.chosen { background: #edc456; box-shadow: inset 0 0 0 3px #b67f13; }
+.strategy-cell.checked { background: #e77468; }
+.strategy-cell:enabled { cursor: pointer; }
+.strategy-cell:enabled:hover, .strategy-cell:focus-visible { outline: 3px solid #123936; outline-offset: -3px; }
+.board-dot, .board-capture { position: absolute; border-radius: 100%; }
+.board-dot { width: 29%; height: 29%; background: #123d35af; }
+.board-capture { width: 91%; height: 91%; border: 3px solid #fcac26; }

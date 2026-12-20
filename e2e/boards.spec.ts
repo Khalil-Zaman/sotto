@@ -1,0 +1,43 @@
+import { expect, test } from '@playwright/test'
+import { createChat, messages, openInvite, person, type Person } from './helpers'
+
+const button = (p: Person, name: string | RegExp) => p.page.getByRole('button', { name, exact: typeof name === 'string' })
+const cell = (p: Person, square: string) => button(p, new RegExp('^' + square + ','))
+async function move(p: Person, from: string, to: string) {
+  await cell(p, from).click()
+  await cell(p, to).click()
+}
+
+test('play chess and checkers in parallel, resume after reload and rematch', async ({ browser }) => {
+  const a = await person(browser, 'Alice')
+  const b = await person(browser, 'Bob')
+  await openInvite(b, await createChat(a.page))
+  await button(a, 'Games').click()
+  await button(a, /^Chess /).click()
+  await move(a, 'f2', 'f3')
+  await messages(b.page).filter({ hasText: 'Chess' }).click()
+  await move(b, 'e7', 'e5')
+  await expect(cell(a, 'g2')).toBeEnabled()
+  await button(a, 'All games').click()
+  await button(a, /^Checkers /).click()
+  await move(a, 'a3', 'b4')
+  await button(b, 'Close').click()
+  await messages(b.page).filter({ hasText: 'Checkers' }).click()
+  await move(b, 'd6', 'c5')
+  await expect(cell(a, 'b4')).toBeEnabled()
+  await expect(cell(a, 'c3')).toBeDisabled()
+  await move(a, 'b4', 'd6')
+  await expect(cell(b, 'c5')).toHaveAccessibleName('c5, empty')
+  await a.page.reload()
+  await expect(messages(a.page)).toHaveCount(2)
+  await messages(a.page).filter({ hasText: 'Chess' }).click()
+  await move(a, 'g2', 'g4')
+  await button(b, 'All games').click()
+  await button(b, /Chess · Alice/).click()
+  await move(b, 'd8', 'h4')
+  await expect(a.page.getByRole('status').filter({ hasText: 'Bob won! · Checkmate' })).toBeVisible()
+  await button(a, 'Play again').click()
+  await expect(cell(a, 'e2')).toBeEnabled()
+  await a.context.close()
+  await b.context.close()
+})

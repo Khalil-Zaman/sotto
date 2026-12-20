@@ -235,7 +235,7 @@ export class AppController {
     const engine = this.engines.get(roomId)
     if (!engine) return
     const online = new Set(engine.status().online.map((p) => p.pub))
-    const view = buildRoomView(engine.getRoom(), await engine.events(), this.self.identity.publicKey, online)
+    const view = buildRoomView(engine.getRoom(), await engine.events(), this.self.identity.publicKey, online, this.views.get(roomId))
     if (!this.engines.has(roomId)) return
     this.views.set(roomId, view)
     this.publish()

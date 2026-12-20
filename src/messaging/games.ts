@@ -1,3 +1,4 @@
+import { boardNames, ChessReplay, CheckersReplay, resignText, type BoardKind, type Position } from '../protocol/boards'
 import { cardGames, replayCards, type CardRound } from './cards'
 import type { MessageView } from './view'
 
@@ -103,35 +104,121 @@ export function replay(messages: Pick<MessageView, 'id' | 'from' | 'text' | 'rep
   return { rounds, byMessage }
 }
 
-export type RoomGame = Round | CardRound
-export function isCardRound(r: RoomGame): r is CardRound {
-  return !('cells' in r)
+export interface StrategyRound {
+  id: string
+  kind: BoardKind
+  players: string[]
+  moves: string[]
+  position: Position
 }
-export const gameName = (r: RoomGame) => isCardRound(r) ? cardGames[r.kind].name : games[r.kind].name
 
-export function roomGames(messages: MessageView[]) {
+export const boardInvite = (kind: BoardKind) => `🎲 ${boardNames[kind]} · Tap to play`
+export const colors = { chess: ['White', 'Black'], checkers: ['Red', 'Ivory'] } as const
+
+function seatOpen(players: string[], side: number, pub: string) {
+  return players[side] ? players[side] === pub : !players.includes(pub)
+}
+
+export function canMove(r: StrategyRound, pub: string) {
+  return !r.position.result && seatOpen(r.players, r.position.side, pub)
+}
+
+// Keep mutable rules engines local to replay. Only expose the final position to React.
+export function replayStrategy(messages: Pick<MessageView, 'id' | 'from' | 'text' | 'replyTo'>[]) {
+  const pending = new Map<string, { kind: BoardKind; players: string[]; moves: string[]; rules: ChessReplay | CheckersReplay }>()
+  const tips = new Map<string, string>()
+  for (const m of messages) {
+    if (!m.text.startsWith('🎲 ')) continue
+    if (!m.replyTo) {
+      const kind = m.text === boardInvite('chess') ? 'chess' : m.text === boardInvite('checkers') ? 'checkers' : null
+      if (!kind) continue
+      pending.set(m.id, { kind, players: [m.from], moves: [], rules: kind === 'chess' ? new ChessReplay() : new CheckersReplay() })
+      tips.set(m.id, m.id)
+      continue
+    }
+    const root = tips.get(m.replyTo.id)
+    if (!root) continue
+    const { rules, players, moves } = pending.get(root)!
+    if (rules.result) continue
+    const side = rules.side
+    if (m.text === resignText) {
+      const seat = players.indexOf(m.from)
+      if (players.length !== 2 || seat < 0) continue
+      rules.result = { winner: 1 - seat, reason: 'Resignation' }
+    } else {
+      if (!seatOpen(players, side, m.from) || !rules.play(m.text)) continue
+      players[side] = m.from
+    }
+    moves.push(m.id)
+    tips.delete(m.replyTo.id)
+    tips.set(m.id, root)
+  }
+  const byMessage = new Map<string, StrategyRound>()
+  for (const [id, { kind, players, moves, rules }] of pending) {
+    const r = { id, kind, players, moves, position: rules.position() }
+    byMessage.set(id, r)
+    for (const move of moves) byMessage.set(move, r)
+  }
+  return byMessage
+}
+
+export type RoomGame = Round | CardRound | StrategyRound
+export function isCardRound(r: RoomGame): r is CardRound {
+  return !('cells' in r) && !('position' in r)
+}
+export const gameName = (r: RoomGame) => 'position' in r ? boardNames[r.kind] :
+  isCardRound(r) ? cardGames[r.kind].name : games[r.kind].name
+
+interface GameIndex {
+  rounds: Map<string, RoomGame>
+  byMessage: Map<string, RoomGame>
+  gameIds: string[]
+}
+
+export function roomGames(messages: MessageView[], previous?: GameIndex): GameIndex {
+  // IDs bind immutable signed messages. A receipt, presence update or ordinary
+  // chat cannot change a game. Include rejected moves so a late parent or a
+  // reordered offline branch always invalidates the previous replay.
+  const gameIds = messages.filter(m => m.text.startsWith('🎲 ')).map(m => m.id)
+  if (previous && gameIds.length === previous.gameIds.length && gameIds.every((id, i) => id === previous.gameIds[i])) {
+    return { rounds: previous.rounds, byMessage: previous.byMessage, gameIds }
+  }
   const boards = replay(messages)
   const cards = replayCards(messages)
+  const strategy = replayStrategy(messages)
   const rounds = new Map<string, RoomGame>()
   const byMessage = new Map<string, RoomGame>()
   for (const m of messages) {
-    const r = boards.byMessage.get(m.id) ?? cards.byMessage.get(m.id)
+    const r = boards.byMessage.get(m.id) ?? cards.byMessage.get(m.id) ?? strategy.get(m.id)
     if (!r) continue
     byMessage.set(m.id, r)
     if (m.id === r.id) rounds.set(r.id, r)
   }
-  return { rounds, byMessage }
+  return { rounds, byMessage, gameIds }
 }
 
 export function gameOver(r: RoomGame) {
+  if ('position' in r) return !!r.position.result
   return isCardRound(r) ? !!r.table?.winners.length : finished(r)
 }
 export function myTurn(r: RoomGame, self: string) {
   if (gameOver(r)) return false
+  if ('position' in r) return r.players[r.position.side] === self
   if (isCardRound(r)) return r.table ? r.players[r.table.current] === self : r.players[0] === self && r.players.length >= 3
   return r.players[turn(r)] === self
 }
 export function gameStatus(r: RoomGame, self: string, name: (pub: string) => string) {
+  if ('position' in r) {
+    const { side, result, check, forced } = r.position
+    if (result) {
+      if (result.winner === undefined) return 'Draw · ' + result.reason
+      return name(r.players[result.winner]!) + ' won! · ' + result.reason
+    }
+    const player = r.players[side]
+    if (!player) return canMove(r, self) ? 'Play to join as ' + colors[r.kind][side] : 'Waiting for a second player'
+    const action = player === self ? forced !== undefined ? 'Continue your jump' : 'Your turn' : 'Waiting for ' + name(player)
+    return check !== undefined ? 'Check · ' + action : action
+  }
   if (isCardRound(r)) {
     const t = r.table
     if (!t) return r.players.length + ' of 5 seats · ' + (r.players.length < 3 ? 'Need ' + (3 - r.players.length) + ' more' : 'Ready to deal')

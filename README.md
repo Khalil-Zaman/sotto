@@ -66,7 +66,16 @@ Palace. If you joined a table before updating and the host hasn't dealt yet, joi
 to the shuffle. If a player leaves, their turn waits for them to return.
 Start another table to play with a different group.
 
-For **two players**, choose **Noughts and Crosses** or **Four in a Row**. Make the first move.
+For **two players**, choose **Chess**, **Checkers**, **Noughts and Crosses** or **Four in a Row**.
+In Chess and Checkers, tap a piece to highlight its legal destinations and tap again to move.
+Each player sees their side at the bottom. Open **House rules** for draw conditions.
+
+- **Chess** starts with White. Move the king two squares to castle. En passant is supported.
+  On promotion, choose a queen, rook, bishop or knight.
+- **Checkers** uses American rules. Red starts. Captures are mandatory. If another jump is
+  available, continue with the same piece. Crowning ends the turn.
+
+Start a board and make the first move.
 The first other person to play takes the second seat. Everyone else can watch. Tap a game message to
 reopen the board or choose **Games** to resume a recent round. Moves travel like encrypted messages,
 so both players need to sync to see each other's turns. If moves conflict, the first valid reply in

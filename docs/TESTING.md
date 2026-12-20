@@ -4,7 +4,7 @@ Three kinds of evidence, kept separate on purpose. Nothing here claims more than
 
 ## 1. Simulated (Vitest, Node, in-memory network)
 
-`npm test` runs 107 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
+`npm test` runs 116 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
 shuffle delivery order and block specific peer pairs.
 
 | Area | What's proven | File |
@@ -18,6 +18,7 @@ shuffle delivery order and block specific peer pairs.
 | Sync algorithm | summaries with gaps, exact missing sets, tombstones counted as held | `messaging/sync.test.ts` |
 | Long history | 3,000 events sync despite a missing first sequence and capped summaries | `messaging/sync.test.ts` |
 | Recovery | Rejoin after deletion, stale counter recovery and failed transaction rollback | `messaging/engine.test.ts`, `storage/store.test.ts` |
+| Chess and checkers | seats, turn order, competing replies, replay reuse, castling, en passant, promotion, mate, forced jumps, crowning, blocked wins, draws and resignation | `messaging/boards.test.ts` |
 | Cards | 45 complete deals across 3–5 seats, legal plays, late joins, forged turns, seed shares and deal-ID independence, legacy table replay, mixed-format rejection, original and current reshuffles, wild suits, burns, passes and blind flips | `messaging/cards.test.ts` |
 | Room games | Legal turns, competing replies, draws, wins, gravity and full columns | `messaging/games.test.ts` |
 | Backoff | exponential growth, jitter, floor, reset | `messaging/sync.test.ts` |
@@ -38,7 +39,7 @@ shuffle delivery order and block specific peer pairs.
 `npm run e2e` builds the production bundle and serves it next to a local Nostr relay
 (`tools/dev-relay.mjs`). STUN is off, so peers connect over host candidates on one machine. Each
 person is an isolated browser context with its own IndexedDB. Every test runs twice: at a 1280×800
-desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 36 tests.
+desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 38 tests.
 
 | Test | Covers |
 | --- | --- |
@@ -50,7 +51,8 @@ desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 36 
 | persistence | history survives reload; damaged invite links are refused with a clear message |
 | static build | CSP meta present and strict; manifest installable; service worker served |
 | cards | three isolated profiles join, deal and play all three games, then verify the hand survives reload |
-| room games | two players, both boards, reload and rematch |
+| room games | Noughts and Crosses and Four in a Row, reload and rematch |
+| chess and checkers | concurrent boards, forced capture, reload, checkmate, rematch and thread isolation |
 | rejoin | delete, reload, rejoin and send while the other person is away |
 | snaps | view-once reload, ten-second timer, stories, reactions, recipient selection across three profiles and switching from room Keep to private 24 hours |
 | creative games | game discussion isolation, move history, drawing guesses alongside a board, caption voting, photo hunt entries and winner |

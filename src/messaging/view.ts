@@ -67,7 +67,8 @@ export function buildRoomView(
   room: RoomRecord,
   events: StoredEvent[],
   selfPub: string,
-  onlinePubs: ReadonlySet<string> = new Set()
+  onlinePubs: ReadonlySet<string> = new Set(),
+  previous?: RoomView
 ): RoomView {
   const live = events.filter((e) => !e.gone && e.inner).sort(byOrder)
 
@@ -183,7 +184,7 @@ export function buildRoomView(
     return view
   })
 
-  const games = roomGames(messages)
+  const games = roomGames(messages, previous?.id === room.id ? previous : undefined)
   const media = mediaView(live, selfPub, room.openedDirect)
   for (const snap of media.snaps) {
     snap.reactions = [...(reactionsByTarget.get(snap.id) ?? [])].map(([emoji, by]) => ({

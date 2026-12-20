@@ -222,6 +222,21 @@ opponent move claims the other seat. Competing branches can temporarily disagree
 Only the first legal reply to each move survives replay. A round needs its full chain of messages
 to remain playable, so pruning the invitation or an earlier move can end the round.
 
+### Chess and checkers
+
+The creator starts as White or Red. Moves use fixed board coordinates, regardless of display
+orientation, for example `🎲 Chess e2–e4`, `🎲 Chess b7–a8=N` and `🎲 Checkers a3–b4`.
+The protocol adapter in `src/protocol/boards.ts` validates these exact messages locally.
+Chess uses chess.js with automatic draws for repetition, 50 moves, insufficient material and
+stalemate. Checkers stores each jump separately. When a further capture is required the same
+seat retains the turn and only the jumping piece can move. Crowning ends that turn. Repetition
+and 40 turns per player without captures or advancing a man are draws. Once both seats are
+taken, either player can resign by replying to the current move. Spectators cannot resign.
+
+The room projection reuses its previous game index while the ordered IDs of all game messages
+are unchanged. IDs cover the signed content, including the reply target. Late arrivals, pruning
+and reordered branches trigger a fresh replay. No board state is trusted from another device.
+
 ### Three to five player card tables
 
 `messaging/cards.ts` uses the same signed chat and reply fields. Join messages reply directly to

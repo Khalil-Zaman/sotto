@@ -73,6 +73,12 @@ export default defineConfig(({ mode }) => {
         },
       }),
     ],
-    build: { target: 'es2022', sourcemap: true },
+    build: {
+      target: 'es2022', sourcemap: true,
+      // Keep the rules library independently cacheable across app updates.
+      rolldownOptions: { output: { codeSplitting: { groups: [
+        { name: 'chess-rules', test: /node_modules[\\/]chess\.js[\\/]/ },
+      ] } } },
+    },
   }
 })

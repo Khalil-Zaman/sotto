@@ -1,7 +1,9 @@
 import { useCallback, useState } from 'react'
 import type { RoomEngine } from '../../messaging/engine'
 import type { RoomView } from '../../messaging/view'
-import { games, kinds, invitation, gameName, isCardRound, type RoomGame, gameStatus, gameOver, myTurn, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
+import { boardNames, type BoardKind } from '../../protocol/boards'
+import { StrategyBoard, Token } from './StrategyBoard'
+import { boardInvite, games, kinds, invitation, gameName, isCardRound, type RoomGame, gameStatus, gameOver, myTurn, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
 import { cardGames, cardKinds, cardInvite } from '../../messaging/cards'
 import { CardTable } from './CardTable'
 import { Thread } from './Thread'
@@ -72,6 +74,15 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
               {!!round.table?.winners.length && <button disabled={busy} onClick={() => void send(cardInvite(round.kind))}>Play again</button>}
             </div>
           </>
+        ) : round && 'position' in round ? (
+          <>
+            <StrategyBoard key={round.moves.at(-1) ?? round.id} round={round} self={self} name={name}
+              busy={busy} send={text => void send(text, round.moves.at(-1) ?? round.id)} />
+            <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
+              <button className="py-3" onClick={() => select('')}>All games</button>
+              {gameOver(round) && <button disabled={busy} onClick={() => void send(boardInvite(round.kind))}>Play again</button>}
+            </div>
+          </>
         ) : round ? (
           <>
             <div className="flex gap-3 text-sm font-semibold">
@@ -119,6 +130,20 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
               </button>
             ))}
             <h3 className="mt-2 border-t border-slate-400/30 pt-4 text-sm font-semibold text-slate-600 dark:text-slate-300">Boards · 2 players</h3>
+            {(Object.keys(boardNames) as BoardKind[]).map(k => (
+              <button key={k} disabled={busy} className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700"
+                onClick={() => void send(boardInvite(k))}>
+                <span aria-hidden className="grid size-[60px] place-items-center rounded-xl bg-brand-800 p-2">
+                  <Token kind={k} piece={k === 'chess' ? 'N' : 'K'} />
+                </span>
+                <span className="flex-1 font-semibold">{boardNames[k]}
+                  <span className="block text-xs font-normal text-slate-600 dark:text-slate-300">
+                    {k === 'chess' ? 'Checkmate the king' : 'Jump, capture and crown'}
+                  </span>
+                </span>
+                <span className="pr-2 text-sm font-bold text-brand-700 dark:text-brand-100">Start</span>
+              </button>
+            ))}
             {kinds.map(k => (
               <button key={k} disabled={busy} className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700"
                 onClick={() => void send(invitation(k))}>
