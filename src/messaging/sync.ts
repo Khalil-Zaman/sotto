@@ -47,9 +47,10 @@ export function summaryCovers(summary: Summary, from: string, seq: number): bool
 }
 
 /** Live events the summarised peer is missing, oldest first (by Lamport clock). */
-export function missingFrom(summary: Summary, events: StoredEvent[], max = 2000): StoredEvent[] {
+export function missingFrom(summary: Summary, events: StoredEvent[], max = 2000, peerHas?: ReadonlySet<string>): StoredEvent[] {
+  // Connection-local acknowledgements cover gaps omitted from bounded summaries.
   return events
-    .filter((e) => !e.gone && e.sealed && !summaryCovers(summary, e.from, e.seq))
+    .filter((e) => !e.gone && e.sealed && !peerHas?.has(e.id) && !summaryCovers(summary, e.from, e.seq))
     .sort((a, b) => a.lamport - b.lamport || a.seq - b.seq)
     .slice(0, max)
 }

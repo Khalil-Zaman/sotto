@@ -2,8 +2,33 @@
 
 *From* sotto voce, *Italian for "in a low voice": words meant only for the people beside you.*
 
-**Private group chat that runs entirely on your devices.** No accounts, no phone numbers, no servers of
-ours, no database. Open a link, pick a name, start talking.
+**Instant private rooms for small groups.** Share a link for a weekend trip, an event, a meetup or a
+quick collaboration. Chat and play without exchanging phone numbers or email addresses. No account needed.
+
+For a short-lived conversation, delete your local copy when you're done. Rooms don't expire automatically.
+Other members keep their copies, and anyone with the link can join and sync the available history.
+
+### Play together
+
+Open **Games** in a room. For **3–5 players**, start a card table. Friends tap the invitation in
+chat and choose **Join table**. When everyone is seated, the host taps **Deal cards**.
+
+| Game | How to play |
+| --- | --- |
+| Shithead | Play equal or higher cards, then clear your face-up and blind cards. Twos reset and tens burn. With two players left every third pickup burns the pile to keep play moving. |
+| Presidents | Beat the previous set with the same number of higher cards or pass until the pile clears. First out becomes President. Each round starts fresh. |
+| Crazy Eights | Match the rank or suit, or play an eight and choose a new suit. Empty your hand first. |
+
+Open **House rules** at the table for the details. Other room members can watch.
+Hands are hidden in the interface. **Only play with people you trust.** Anyone with the room history
+can reconstruct the shuffle and see every hand. If a player leaves, their turn waits for them to return.
+Start another table to play with a different group.
+
+For **two players**, choose **Noughts and Crosses** or **Four in a Row**. Make the first move.
+The first other person to play takes the second seat. Everyone else can watch. Tap a game message to
+reopen the board or choose **Games** to resume a recent round. Moves travel like encrypted messages,
+so both players need to sync to see each other's turns. If moves conflict, the first valid reply in
+the shared chat order wins once devices sync.
 
 **Try it:** https://khalil-zaman.github.io/sotto/ (experimental; see the limitations below)
 

@@ -45,3 +45,19 @@ describe.each(stores)('%s', (_name, make) => {
     expect(await s.roomEvents('r1')).toEqual([])
   })
 })
+
+describe.each(stores)('%s commits', (_name, make) => {
+  it('rolls back all writes on failure and retains only scoped counters after deletion', async () => {
+    const s = await make()
+    const room = { id: 'r', secret: 's', createdAt: 1, lastActivity: 1, seq: 1, lamport: 3, lastReadAt: 0 }
+    await s.commit(room, 'alice', ev('one', 'r', 1))
+    const invalid = Object.assign(ev('two', 'r', 2), { uncloneable: () => {} })
+    await expect(s.commit({ ...room, seq: 2 }, 'alice', invalid)).rejects.toThrow()
+    expect(await s.getRoom('r')).toEqual(room)
+    expect(await s.getEvent('two')).toBeUndefined()
+    await s.deleteRoom('r')
+    expect(await s.clock('r', 'alice')).toEqual({ seq: 1, lamport: 3 })
+    expect(await s.clock('r', 'bob')).toBeUndefined()
+    expect(await s.roomEvents('r')).toEqual([])
+  })
+})

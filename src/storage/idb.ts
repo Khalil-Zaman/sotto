@@ -1,7 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import type { RoomRecord, SelfRecord, Store, StoredEvent } from './types'
+import type { RoomClock, RoomRecord, SelfRecord, Store, StoredEvent } from './types'
 
 interface SottoDB extends DBSchema {
+  clocks: { key: [string, string]; value: RoomClock }
   self: { key: string; value: SelfRecord }
   rooms: { key: string; value: RoomRecord }
   events: {
@@ -11,14 +12,16 @@ interface SottoDB extends DBSchema {
   }
 }
 
-const DB_VERSION = 1
+const DB_VERSION = 2
 
 export class IdbStore implements Store {
   private constructor(private db: IDBPDatabase<SottoDB>) {}
 
   static async open(name = 'sotto'): Promise<IdbStore> {
     const db = await openDB<SottoDB>(name, DB_VERSION, {
-      upgrade(db) {
+      upgrade(db, oldVersion) {
+        db.createObjectStore('clocks')
+        if (oldVersion >= 1) return
         db.createObjectStore('self')
         db.createObjectStore('rooms', { keyPath: 'id' })
         const events = db.createObjectStore('events', { keyPath: 'id' })
@@ -44,6 +47,23 @@ export class IdbStore implements Store {
   }
   async getRoom(id: string) {
     return this.db.get('rooms', id)
+  }
+  async clock(room: string, pub: string) {
+    return this.db.get('clocks', [room, pub])
+  }
+  async commit(room: RoomRecord, pub: string, event?: StoredEvent) {
+    const tx = this.db.transaction(['rooms', 'events', 'clocks'], 'readwrite')
+    try {
+      await tx.objectStore('rooms').put(room)
+      await tx.objectStore('clocks').put({ seq: room.seq, lamport: room.lamport }, [room.id, pub])
+      if (event) await tx.objectStore('events').put(event)
+      await tx.done
+    } catch (err) {
+      // A synchronous structured-clone error need not abort an IDB transaction.
+      try { tx.abort() } catch { /* already aborted */ }
+      await tx.done.catch(() => undefined)
+      throw err
+    }
   }
   async putRoom(room: RoomRecord) {
     await this.db.put('rooms', room)

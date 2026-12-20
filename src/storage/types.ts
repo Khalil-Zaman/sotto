@@ -59,7 +59,14 @@ export interface StoredEvent {
   acked?: boolean
 }
 
+export type RoomClock = Pick<RoomRecord, 'seq' | 'lamport'>
+
 export interface Store {
+  /** Retain only counters across deletion, scoped to this device identity. */
+  clock(room: string, pub: string): Promise<RoomClock | undefined>
+  /** Atomically advance counters, room metadata and (if supplied) an event. */
+  commit(room: RoomRecord, pub: string, event?: StoredEvent): Promise<void>
+
   loadSelf(): Promise<SelfRecord | undefined>
   saveSelf(self: SelfRecord): Promise<void>
 

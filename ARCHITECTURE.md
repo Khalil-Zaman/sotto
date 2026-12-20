@@ -100,8 +100,9 @@ Each event has coordinates `(sender, seq)`, where `seq` counts up from 1 per sen
    peers with no direct path to the author. Sync replies are never re-broadcast.
 
 There are no forwarding loops by construction: summary replies only go back to the requester, and
-eager forwards are de-duplicated by id and acks. Gaps are handled exactly (`x` lists the extras), so
-out-of-order arrival converges. Tests check convergence under shuffled delivery.
+eager forwards are de-duplicated by id and acks. Summaries include up to 512 extras per sender. Each reply includes at most
+2,000 events. The sender also skips IDs already acknowledged or supplied by that peer on this connection,
+so permanent gaps don't cause the same page to repeat. Disconnecting clears that cache.
 
 **Ordering** in the UI is `(lamport, ts, id)`: causal where it can be, deterministic everywhere.
 
@@ -125,6 +126,29 @@ Receipts are ordinary signed, encrypted events, so they sync through other membe
 Bob got her message even if they're never online together. All of this is computed at read time in
 `messaging/view.ts`, which is a pure function, so arrival order doesn't matter.
 
+## Room games
+
+A round starts with an ordinary chat invitation. Each move is a readable chat reply to the previous
+move or invitation. No additional frame or event type is needed. Older clients display the conversation
+as text. `messaging/games.ts` replays messages in the same order as the room view, checking the sender,
+turn, exact move text, board bounds, occupancy and game outcome. The host moves first. The first legal
+opponent move claims the other seat. Competing branches can temporarily disagree while offline.
+Only the first legal reply to each move survives replay. A round needs its full chain of messages
+to remain playable, so pruning the invitation or an earlier move can end the round.
+
+### Three to five player card tables
+
+`messaging/cards.ts` uses the same signed chat and reply fields. Join messages reply directly to
+the invitation. The host's deal names two to four distinct join message IDs from this invitation
+and replies to the last. This freezes seats despite out-of-order joins. Missing joins delay replay
+until they arrive. A Fisher-Yates shuffle seeded by the deal ID gives every device the same deck.
+This is casual play. Room members can reproduce the hands, including face-down cards.
+
+Each action must reply to the last accepted action and come from the current seat. Replay compares
+the text to the exact legal options for that hand. Draws, pile recycling, failed flips, automatic
+refills, turn changes and results are derived locally. Spectators cannot claim seats after dealing.
+The table has no live host dependency after dealing, but every seated player must take their own turns.
+
 ## Transport and reconnection
 
 `network/trystero.ts` implements `RoomTransport` over Trystero 0.27 with the Nostr strategy:
@@ -140,8 +164,12 @@ To add a strategy (self-hosted relay, MQTT, a mailbox), implement `TransportFact
 
 ## Storage
 
-IndexedDB database `sotto`: `self` (identity, profile, settings), `rooms`, `events` (indexes:
-`room`, `[room, from, seq]`). Each outgoing event is written **before** it's sent. The outbox is
+IndexedDB database `sotto` version 2 adds `clocks` alongside `self` (identity, profile, settings), `rooms`, `events` (indexes:
+`room`, `[room, from, seq]`). Each event, room record and clock update commits in one transaction **before** sending.
+On open, the engine takes the maximum counters from the room, saved clock and stored events, including
+tombstones. Deleting a room retains its counters keyed by room ID and local public key, without the
+invite secret or message contents. This only protects rejoins on the same browser profile. Clearing site
+data, restoring an identity elsewhere or deleting a room before this upgrade can lose those counters. The outbox is
 "own events without `acked`". A Web Lock keeps the engine running in one tab only, so sequence numbers
 can't collide.
 

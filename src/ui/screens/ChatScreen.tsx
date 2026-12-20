@@ -1,4 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense } from 'react'
+import { displayMove } from '../../messaging/cards'
+import { gameName, roomGames, type RoomGame } from '../../messaging/games'
 import type { EngineStatus } from '../../messaging/engine'
 import type { MemberView, MessageView, RoomView } from '../../messaging/view'
 import { LIMITS } from '../../protocol/schema'
@@ -20,6 +23,8 @@ import {
 } from '../components/icons'
 import { InviteSheet, ProfileSheet } from '../components/sheets'
 
+const Games = lazy(() => import('../components/Games').then(m => ({ default: m.Games })))
+
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 
 export function ChatScreen({ roomId }: { roomId: string }) {
@@ -34,6 +39,8 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   const [selected, setSelected] = useState<MessageView | null>(null)
   const [infoFor, setInfoFor] = useState<MessageView | null>(null)
 
+  const [game, setGame] = useState<string | null>(null)
+  const { rounds, byMessage } = useMemo(() => roomGames(room?.messages ?? []), [room?.messages])
   const engine = controller.engine(roomId)
   const membersByPub = useMemo(() => new Map(room?.members.map((m) => [m.pub, m]) ?? []), [room?.members])
 
@@ -81,6 +88,8 @@ export function ChatScreen({ roomId }: { roomId: string }) {
             <StatusLine room={room} status={status} />
           </span>
         </button>
+        <button className="rounded-full bg-brand-100 px-3 py-2 text-sm font-semibold text-brand-800 dark:bg-brand-800 dark:text-white"
+          onClick={() => setGame('')}>Games</button>
         <IconButton label="Invite people" onClick={() => setInviteOpen(true)}>
           <ShareIcon size={20} />
         </IconButton>
@@ -101,10 +110,20 @@ export function ChatScreen({ roomId }: { roomId: string }) {
         </div>
       )}
 
+      {game !== null && (
+        <Suspense fallback={<Spinner />}>
+          <Games room={room} engine={engine} rounds={rounds} active={game} select={setGame} />
+        </Suspense>
+      )}
       <MessageList
+        gameMessages={byMessage}
         room={room}
         membersByPub={membersByPub}
-        onSelect={setSelected}
+        onSelect={m => {
+          const round = byMessage.get(m.id)
+          if (round) setGame(round.id)
+          else setSelected(m)
+        }}
         onReact={(m, emoji, on) => void engine.react(m.id, emoji, on)}
         empty={<EmptyChat room={room} status={status} onInvite={() => setInviteOpen(true)} />}
       />
@@ -202,6 +221,7 @@ function EmptyChat({ room, status, onInvite }: { room: RoomView; status?: Engine
 // ------------------------------------------------------------------ messages
 
 function MessageList({
+  gameMessages,
   room,
   membersByPub,
   onSelect,
@@ -209,6 +229,7 @@ function MessageList({
   empty,
 }: {
   room: RoomView
+  gameMessages: Map<string, RoomGame>
   membersByPub: Map<string, MemberView>
   onSelect: (m: MessageView) => void
   onReact: (m: MessageView, emoji: string, on: boolean) => void
@@ -247,6 +268,9 @@ function MessageList({
           {room.messages.map((m, i) => {
             const prev = room.messages[i - 1]
             const next = room.messages[i + 1]
+            const game = gameMessages.get(m.id)
+            // Keep the invite and the latest move in a run together.
+            if (game && m.id !== game.id && next && gameMessages.get(next.id) === game && sameDay(m.ts, next.ts)) return null
             const newDay = !prev || !sameDay(prev.ts, m.ts)
             const firstOfRun = newDay || prev?.from !== m.from
             const lastOfRun = !next || next.from !== m.from || !sameDay(next.ts, m.ts)
@@ -260,6 +284,7 @@ function MessageList({
                   </div>
                 )}
                 <Bubble
+                  game={game}
                   m={m}
                   sender={membersByPub.get(m.from)}
                   showName={isGroup && !m.mine && firstOfRun}
@@ -278,6 +303,7 @@ function MessageList({
 }
 
 function Bubble({
+  game,
   m,
   sender,
   showName,
@@ -287,6 +313,7 @@ function Bubble({
   onReact,
 }: {
   m: MessageView
+  game?: RoomGame
   sender: MemberView | undefined
   showName: boolean
   tail: boolean
@@ -295,7 +322,7 @@ function Bubble({
   onReact: (m: MessageView, emoji: string, on: boolean) => void
 }) {
   const press = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const quoted = m.replyTo
+  const quoted = game ? undefined : m.replyTo
   const quotedSender = quoted?.from ? membersByPub.get(quoted.from) : undefined
   return (
     <div className={`flex ${m.mine ? 'justify-end' : 'justify-start'} ${tail ? 'mb-2' : 'mb-0.5'}`} data-testid="message">
@@ -334,8 +361,13 @@ function Bubble({
               </span>
             </span>
           )}
+          {game && game.id !== m.id && (
+            <span className="block text-xs font-semibold text-brand-700 dark:text-brand-100">
+              {gameName(game)} · Open game
+            </span>
+          )}
           <span className="text-[15.5px] leading-snug break-words whitespace-pre-wrap" data-testid="message-text">
-            {linkify(m.text).map((part, i) =>
+            {linkify(game ? displayMove(m.text) : m.text).map((part, i) =>
               part.href ? (
                 <a
                   key={i}

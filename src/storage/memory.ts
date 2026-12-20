@@ -1,4 +1,4 @@
-import type { RoomRecord, SelfRecord, Store, StoredEvent } from './types'
+import type { RoomClock, RoomRecord, SelfRecord, Store, StoredEvent } from './types'
 
 const clone = <T>(v: T): T => structuredClone(v)
 
@@ -20,6 +20,16 @@ export class MemoryStore implements Store {
   async getRoom(id: string) {
     const r = this.rooms.get(id)
     return r && clone(r)
+  }
+  private clocks = new Map<string, RoomClock>()
+  async clock(room: string, pub: string) {
+    return clone(this.clocks.get(room + '/' + pub))
+  }
+  async commit(room: RoomRecord, pub: string, event?: StoredEvent) {
+    const copy = clone({ room, event })
+    this.rooms.set(room.id, copy.room)
+    this.clocks.set(room.id + '/' + pub, { seq: room.seq, lamport: room.lamport })
+    if (copy.event) this.events.set(copy.event.id, copy.event)
   }
   async putRoom(room: RoomRecord) {
     this.rooms.set(room.id, clone(room))

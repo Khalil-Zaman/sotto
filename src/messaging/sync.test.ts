@@ -56,3 +56,18 @@ describe('backoff', () => {
     expect(b.next()).toBe(500)
   })
 })
+
+it('advances across capped summaries even when sequence one is unavailable', () => {
+  const history = Array.from({ length: 3000 }, (_, i) => ev('alice', i + 2))
+  const held = new Set<StoredEvent>()
+  const acknowledged = new Set<string>()
+  for (let i = 0; i < 3; i++) {
+    const batch = missingFrom(buildSummary(held), history, 2000, acknowledged)
+    for (const event of batch) {
+      held.add(event)
+      acknowledged.add(event.id)
+    }
+    if (i === 2) expect(batch).toHaveLength(0)
+  }
+  expect(held.size).toBe(history.length)
+})

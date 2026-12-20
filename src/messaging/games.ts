@@ -1,0 +1,124 @@
+import { cardGames, replayCards, type CardRound } from './cards'
+import type { MessageView } from './view'
+
+export const games = {
+  crosses: { name: 'Noughts and Crosses', width: 3, height: 3, goal: 3 },
+  four: { name: 'Four in a Row', width: 7, height: 6, goal: 4 },
+}
+export type Kind = keyof typeof games
+export const kinds = Object.keys(games) as Kind[]
+export const invitation = (kind: Kind) => `🎲 ${games[kind].name} · Tap to play`
+
+export interface Round {
+  id: string
+  kind: Kind
+  players: string[]
+  cells: string[]
+  moves: string[]
+  winning: number[]
+}
+
+export function turn(r: Round) {
+  return r.moves.length % 2
+}
+
+export function finished(r: Round) {
+  return r.winning.length > 0 || r.moves.length === r.cells.length
+}
+
+export function canPlay(r: Round, pub: string) {
+  if (finished(r)) return false
+  const player = r.players[turn(r)]
+  return player ? player === pub : pub !== r.players[0]
+}
+
+export function target(r: Round, choice: number) {
+  if (r.kind === 'crosses') return choice
+  const { width, height } = games.four
+  for (let row = height - 1; row >= 0; row--) {
+    const i = row * width + choice
+    if (!r.cells[i]) return i
+  }
+  return -1
+}
+
+export function moveText(r: Round, choice: number) {
+  const mark = turn(r) ? 'O' : 'X'
+  return r.kind === 'four'
+    ? `🎲 ${mark} in column ${choice + 1}`
+    : `🎲 ${mark} at ${'ABC'[choice % 3]}${1 + Math.floor(choice / 3)}`
+}
+
+function winningLine(r: Round, i: number) {
+  const { width, height, goal } = games[r.kind]
+  for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]] as const) {
+    const line = [i]
+    for (const sign of [-1, 1]) {
+      let x = i % width + sign * dx
+      let y = Math.floor(i / width) + sign * dy
+      while (x >= 0 && x < width && y >= 0 && y < height && r.cells[y * width + x] === r.cells[i]) {
+        line.push(y * width + x)
+        x += sign * dx
+        y += sign * dy
+      }
+    }
+    if (line.length >= goal) return line
+  }
+  return []
+}
+
+// Readable v1 chats form a chain. Only the first legal reply to the current
+// tip in the room's deterministic order advances it, even after offline forks.
+export function replay(messages: Pick<MessageView, 'id' | 'from' | 'text' | 'replyTo'>[]) {
+  const rounds = new Map<string, Round>()
+  const byMessage = new Map<string, Round>()
+  for (const m of messages) {
+    if (!m.text.startsWith('🎲 ')) continue
+    if (!m.replyTo) {
+      const kind = kinds.find(k => m.text === invitation(k))
+      if (!kind) continue
+      const { width, height } = games[kind]
+      const r: Round = {
+        id: m.id, kind, players: [m.from], cells: Array(width * height).fill(''), moves: [], winning: [],
+      }
+      rounds.set(m.id, r)
+      byMessage.set(m.id, r)
+      continue
+    }
+    const r = byMessage.get(m.replyTo.id)
+    if (!r || (r.moves.at(-1) ?? r.id) !== m.replyTo.id || !canPlay(r, m.from)) continue
+    const choices = r.kind === 'four' ? 7 : 9
+    for (let n = 0; n < choices; n++) {
+      if (moveText(r, n) !== m.text) continue
+      const i = target(r, n)
+      if (i < 0 || r.cells[i]) break
+      r.players[turn(r)] = m.from
+      r.cells[i] = turn(r) ? 'O' : 'X'
+      r.moves.push(m.id)
+      r.winning = winningLine(r, i)
+      byMessage.set(m.id, r)
+      break
+    }
+  }
+  return { rounds, byMessage }
+}
+
+export type RoomGame = Round | CardRound
+export function isCardRound(r: RoomGame): r is CardRound {
+  return !('cells' in r)
+}
+export const gameName = (r: RoomGame) => isCardRound(r) ? cardGames[r.kind].name : games[r.kind].name
+
+export function roomGames(messages: MessageView[]) {
+  const boards = replay(messages)
+  const cards = replayCards(messages)
+  const rounds = new Map<string, RoomGame>()
+  const byMessage = new Map<string, RoomGame>()
+  for (const m of messages) {
+    const r = boards.byMessage.get(m.id) ?? cards.byMessage.get(m.id)
+    if (!r) continue
+    byMessage.set(m.id, r)
+    if (m.id === r.id) rounds.set(r.id, r)
+  }
+  return { rounds, byMessage }
+}

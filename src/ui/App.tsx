@@ -62,7 +62,7 @@ export function App() {
   const showListBeside = route.name !== 'home' && route.name !== 'settings'
   switch (route.name) {
     case 'chat':
-      screen = <ChatScreen roomId={route.roomId} />
+      screen = <ChatScreen key={route.roomId} roomId={route.roomId} />
       break
     case 'info':
       screen = <RoomInfoScreen roomId={route.roomId} />

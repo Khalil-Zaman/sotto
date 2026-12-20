@@ -39,7 +39,7 @@ try {
       pages.push(page)
     }
     const host = pages[0]
-    await host.getByRole('button', { name: /Start a chat/ }).click()
+    await host.getByRole('button', { name: /Start a room/ }).click()
     await host.getByRole('button', { name: 'Create and get invite link' }).click()
     const link = (await host.getByTestId('invite-link').textContent()).trim()
     await host.getByRole('dialog').getByRole('button', { name: 'Close' }).click()

@@ -281,9 +281,10 @@ export class RoomEngine {
     return next
   }
 
-  private async updateRoom(patch: Partial<RoomRecord>) {
-    this.room = { ...this.room, ...patch }
-    await this.deps.store.putRoom(this.room)
+  private async updateRoom(patch: Partial<RoomRecord>, event?: StoredEvent) {
+    const next = { ...this.room, ...patch }
+    await this.deps.store.commit(next, this.identity.publicKey, event)
+    this.room = next
   }
 
   // --------------------------------------------------------- local state
@@ -291,8 +292,14 @@ export class RoomEngine {
   private async loadLocalState() {
     const self = this.identity.publicKey
     const events = await this.deps.store.roomEvents(this.roomId)
+    // Include tombstones and recover v1 events written before a crash.
+    const saved = await this.deps.store.clock(this.roomId, self)
+    let seq = Math.max(this.room.seq, saved?.seq ?? 0)
+    let lamport = Math.max(this.room.lamport, saved?.lamport ?? 0)
     let pending = 0
     for (const e of events) {
+      if (e.from === self) seq = Math.max(seq, e.seq)
+      lamport = Math.max(lamport, e.lamport)
       if (e.from === self && e.type === 'receipt' && e.inner?.type === 'receipt') {
         const body = e.inner.body as BodyByType['receipt']
         body.delivered.forEach((id) => this.receiptedDelivered.add(id))
@@ -303,6 +310,7 @@ export class RoomEngine {
       }
       if (e.from === self && !e.acked && !e.gone) pending++
     }
+    await this.updateRoom({ seq, lamport })
     // anything received earlier but never receipted (e.g. app closed mid-debounce)
     for (const e of events) {
       if (e.from !== self && e.type === 'chat' && !e.gone && !this.receiptedDelivered.has(e.id)) {
@@ -367,12 +375,11 @@ export class RoomEngine {
       }
       if (inner.exp !== undefined) stored.exp = inner.exp
       // Persist first: if the tab dies right now the message is still in the outbox.
-      await this.deps.store.putEvent(stored)
       await this.updateRoom({
         seq,
         lamport,
         lastActivity: type === 'chat' ? now : this.room.lastActivity,
-      })
+      }, stored)
       this.pendingCount++
       return stored
     })
@@ -421,7 +428,7 @@ export class RoomEngine {
   /** Mark everything currently visible as read; sends read receipts if enabled. */
   async markRead(): Promise<void> {
     const self = this.identity.publicKey
-    await this.updateRoom({ lastReadAt: this.now() })
+    await this.locked(() => this.updateRoom({ lastReadAt: this.now() }))
     if (!this.deps.getSelf().settings.readReceipts) {
       this.emit()
       return
@@ -528,7 +535,7 @@ export class RoomEngine {
       }
       case 'sum': {
         const events = await this.events()
-        const missing = missingFrom(frame.s, events)
+        const missing = missingFrom(frame.s, events, 2000, this.peerHas.get(fromPeer))
         for (const batch of chunk(missing, LIMITS.eventsPerFrame)) {
           this.sendTo(fromPeer, { t: 'ev', e: batch.map((e) => e.sealed!), s: 1 })
         }
@@ -676,12 +683,11 @@ export class RoomEngine {
       record.inner = inner
     }
     if (inner.from === this.identity.publicKey) record.acked = true // our own event coming back (e.g. after reinstall)
-    await store.putEvent(record)
-    this.stats.stored++
     const patch: Partial<RoomRecord> = { lamport: Math.max(this.room.lamport, inner.lamport) }
     if (inner.from === this.identity.publicKey) patch.seq = Math.max(this.room.seq, inner.seq)
     if (inner.type === 'chat' && !expired) patch.lastActivity = Math.max(this.room.lastActivity, now)
-    await this.updateRoom(patch)
+    await this.updateRoom(patch, record)
+    this.stats.stored++
     return record
   }
 

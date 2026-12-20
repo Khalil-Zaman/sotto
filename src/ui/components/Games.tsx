@@ -1,0 +1,147 @@
+import { useCallback, useState } from 'react'
+import type { RoomEngine } from '../../messaging/engine'
+import type { RoomView } from '../../messaging/view'
+import { games, kinds, invitation, gameName, isCardRound, type RoomGame, turn, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
+import { cardGames, cardKinds, cardInvite } from '../../messaging/cards'
+import { CardTable, tableStatus } from './CardTable'
+import { Sheet } from './common'
+
+export function Games({ room, engine, rounds, active, select }: {
+  room: RoomView
+  engine: RoomEngine
+  rounds: Map<string, RoomGame>
+  active: string | null
+  select: (id: string | null) => void
+}) {
+  const close = useCallback(() => select(null), [select])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  const self = room.members.find(m => m.isSelf)!.pub
+  const name = (pub: string) => pub === self ? 'You' : room.members.find(m => m.pub === pub)?.name ?? 'Someone'
+  const round = rounds.get(active ?? '')
+  const send = async (text: string, parent?: string) => {
+    if (busy) return
+    setBusy(true)
+    setError(false)
+    try {
+      const event = await engine.sendChat(text, parent)
+      if (!parent) select(event.id)
+    } catch {
+      setError(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  function status(r: RoomGame) {
+    if (isCardRound(r)) return tableStatus(r, self, name)
+    if (r.winning.length) return name(r.players[1 - turn(r)]!) + ' won!'
+    if (finished(r)) return 'Draw'
+    if (canPlay(r, self)) return r.players.length === 1 && turn(r) ? 'Play to join as O' : 'Your turn'
+    const next = r.players[turn(r)]
+    return next ? 'Waiting for ' + name(next) : 'Waiting for a second player'
+  }
+  return (
+    <Sheet open={active !== null} title={round ? gameName(round) : 'Room games'} onClose={close}>
+      <div className="text-slate-900 dark:text-slate-100">
+        {round && isCardRound(round) ? (
+          <>
+            <CardTable round={round} self={self} name={name} busy={busy} send={send} />
+            <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
+              <button className="py-3" onClick={() => select('')}>All games</button>
+              {!!round.table?.winners.length && <button disabled={busy} onClick={() => void send(cardInvite(round.kind))}>Play again</button>}
+            </div>
+          </>
+        ) : round ? (
+          <>
+            <div className="flex gap-3 text-sm font-semibold">
+              {['X', 'O'].map((mark, i) => (
+                <span key={mark} className="flex min-w-0 flex-1 items-center gap-2">
+                  <Piece mark={mark} />
+                  <span className="truncate">{round.players[i] ? name(round.players[i]!) : 'Open seat'}</span>
+                </span>
+              ))}
+            </div>
+            <p role="status" className="my-3 text-center text-lg font-bold">{status(round)}</p>
+            <Board round={round} enabled={!busy && canPlay(round, self)}
+              play={n => void send(moveText(round, n), round.moves.at(-1) ?? round.id)} />
+            <p className="my-3 text-center text-sm text-slate-600 dark:text-slate-300">
+              {round.kind === 'four' ? 'Drop a piece into a column. Line up four to win.' : 'Pick a square. Line up three to win.'}
+            </p>
+            <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
+              <button className="py-3" onClick={() => select('')}>All games</button>
+              {finished(round) && <button disabled={busy} onClick={() => void send(invitation(round.kind))}>Play again</button>}
+            </div>
+          </>
+        ) : (
+          <>
+            <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-300">Card tables · 3–5 players</h3>
+            {cardKinds.map((k, i) => (
+              <button key={k} disabled={busy} className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700"
+                onClick={() => void send(cardInvite(k))}>
+                <span aria-hidden className="flex size-[60px] shrink-0 items-center justify-center -space-x-3 rounded-xl bg-[#104c44]">
+                  <span className="grid h-10 w-7 -rotate-12 place-items-center rounded bg-white text-ink-900 shadow">{['♠','♣','♠'][i]}</span>
+                  <span className="grid h-10 w-7 rotate-12 place-items-center rounded bg-white text-lg font-bold text-rose-700 shadow">{['10','A','8'][i]}</span>
+                </span>
+                <span className="flex-1 font-semibold">{cardGames[k].name}
+                  <span className="block text-xs font-normal text-slate-600 dark:text-slate-300">{cardGames[k].hint}</span>
+                </span>
+                <span className="pr-2 text-sm font-bold text-brand-700 dark:text-brand-100">Start</span>
+              </button>
+            ))}
+            <h3 className="mt-2 border-t border-slate-400/30 pt-4 text-sm font-semibold text-slate-600 dark:text-slate-300">Boards · 2 players</h3>
+            {kinds.map(k => (
+              <button key={k} disabled={busy} className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700"
+                onClick={() => void send(invitation(k))}>
+                <span aria-hidden className="grid grid-cols-3 gap-1 rounded-xl bg-brand-800 p-2">
+                  {[...(k === 'four' ? '   O  XXO' : 'X OOXX  O')].map((m, i) =>
+                    <span key={i} className={`size-3 ${k === 'four' ? 'rounded-full' : 'rounded-sm'} ${m === 'X' ? 'bg-brand-100' : m === 'O' ? 'bg-rose-300' : 'bg-white/15'}`} />)}
+                </span>
+                <span className="flex-1 font-semibold">{games[k].name}</span>
+                <span className="pr-2 text-sm font-bold text-brand-700 dark:text-brand-100">Start</span>
+              </button>
+            ))}
+            {rounds.size > 0 && <h3 className="mt-4 border-t border-slate-400/30 pt-4 font-bold">Recent rounds</h3>}
+            {[...rounds.values()].reverse().slice(0, 12).map(r => (
+              <button key={r.id} className="block w-full py-2 text-left" onClick={() => select(r.id)}>
+                <span className="block truncate">{gameName(r)} · {r.players.map(name).join(' vs ')}</span>
+                <span className="text-sm text-brand-700 dark:text-brand-100">{status(r)}{!isCardRound(r) && ' · ' + r.moves.length + ' moves'}</span>
+              </button>
+            ))}
+          </>
+        )}
+        {error && <p role="alert">Couldn’t save your move. Please try again.</p>}
+      </div>
+    </Sheet>
+  )
+}
+
+function Piece({ mark }: { mark: string }) {
+  return <span className={`grid size-8 shrink-0 place-items-center rounded-full font-black text-ink-900 ${mark === 'X' ? 'bg-brand-100' : 'bg-rose-300'}`}>{mark}</span>
+}
+
+function Board({ round: r, enabled, play }: { round: Round; enabled: boolean; play: (n: number) => void }) {
+  const four = r.kind === 'four'
+  const { width, height } = games[r.kind]
+  return (
+    <div className={`mx-auto grid gap-1 rounded-2xl bg-ink-700 p-2 ${four ? 'grid-cols-7' : 'max-w-72 grid-cols-3'}`}>
+      {Array.from({ length: four ? width : 9 }, (_, n) => {
+        const i = target(r, n)
+        const indices = four ? Array.from({ length: height }, (_, y) => n + y * width) : [n]
+        const label = four ? 'Column ' + (n + 1) : 'Square ' + 'ABC'[n % 3] + (1 + Math.floor(n / 3))
+        return (
+          <button key={n} disabled={!enabled || i < 0 || !!r.cells[i]} onClick={() => play(n)}
+            aria-label={label + ', ' + indices.map(j => r.cells[j] || 'empty').join(', ')}
+            className="group grid gap-1 rounded-lg focus-visible:outline-2 focus-visible:outline-white enabled:cursor-pointer enabled:hover:bg-white/20">
+            {indices.map(j => {
+              const mark = r.cells[j]
+              return <span key={j} className={`grid aspect-square w-full place-items-center font-black text-ink-900
+                ${four ? 'rounded-full text-lg' : 'rounded-xl text-4xl'}
+                ${mark === 'X' ? 'bg-brand-100' : mark ? 'bg-rose-300' : 'bg-black/35 group-enabled:group-hover:bg-white/10'}
+                ${r.winning.includes(j) ? 'ring-2 ring-amber-300 ring-inset' : ''}`}>{mark}</span>
+            })}
+          </button>
+        )
+      })}
+    </div>
+  )
+}

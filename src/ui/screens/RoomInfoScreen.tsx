@@ -138,7 +138,8 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
       <Sheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete chat?">
         <p className="mb-5 text-[15px] text-slate-600 dark:text-slate-300">
           This removes the chat and its history from this device and stops relaying its messages. Other members
-          keep their copies. You can rejoin with the invite link, and history will sync back from anyone online.
+          keep their copies. This device keeps the room ID, your public key and two counters so you can
+          rejoin safely. The invite link lets you sync history again from other members.
         </p>
         <div className="flex gap-2">
           <Button variant="secondary" className="flex-1" onClick={() => setConfirmDelete(false)}>

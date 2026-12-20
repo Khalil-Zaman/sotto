@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) => {
         manifest: {
           name: 'Sotto',
           short_name: 'Sotto',
-          description: 'Private group chat that runs entirely on your devices.',
+          description: 'Instant private rooms for small groups. Chat and play together by link.',
           theme_color: '#0f766e',
           background_color: '#0b1416',
           display: 'standalone',

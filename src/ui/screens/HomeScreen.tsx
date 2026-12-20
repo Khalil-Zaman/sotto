@@ -48,7 +48,7 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
             onClick={() => setNewOpen(true)}
             className="pointer-events-auto inline-flex h-14 items-center gap-2 rounded-2xl bg-brand-700 px-5 font-semibold text-white shadow-lg shadow-brand-900/20 transition hover:bg-brand-800 active:scale-95 dark:bg-brand-600"
           >
-            <PlusIcon size={22} /> New chat
+            <PlusIcon size={22} /> New room
           </button>
         </div>
       )}
@@ -127,15 +127,15 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
   return (
     <div className="mx-auto flex max-w-sm flex-col items-center px-6 pt-16 pb-10 text-center">
       <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-3xl bg-brand-100 text-4xl dark:bg-brand-800/30">
-        🤫
+        🏕️
       </div>
-      <h2 className="mb-2 text-2xl font-bold text-slate-900 dark:text-white">Chat without servers</h2>
+      <h2 className="mb-2 text-2xl font-bold text-slate-900 dark:text-white">Instant private rooms for small groups</h2>
       <p className="mb-8 text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
-        Messages go straight between your friends' devices, end-to-end encrypted. No phone number, no
-        account, nothing stored in the cloud.
+        Plan a trip, meet up after an event or work on a project. Share one link to chat and play
+        together. No account, phone number or email needed.
       </p>
       <Button onClick={onCreate} className="w-full">
-        <PlusIcon size={20} /> Start a chat
+        <PlusIcon size={20} /> Start a room
       </Button>
       <p className="mt-6 flex items-start gap-2 text-left text-xs text-slate-500 dark:text-slate-400">
         <LockIcon size={14} className="mt-0.5 shrink-0" />

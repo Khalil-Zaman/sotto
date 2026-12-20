@@ -28,9 +28,9 @@ export async function setName(page: Page, name: string) {
 
 /** Create a chat and return its invite link. */
 export async function createChat(page: Page, title = ''): Promise<string> {
-  const start = page.getByRole('button', { name: /Start a chat|New chat/ }).first()
+  const start = page.getByRole('button', { name: /Start a room|New room/ }).first()
   await start.click()
-  if (title) await page.getByLabel(/Group name/).fill(title)
+  if (title) await page.getByLabel(/Room name/).fill(title)
   await page.getByRole('button', { name: 'Create and get invite link' }).click()
   const link = (await page.getByTestId('invite-link').textContent())!.trim()
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()

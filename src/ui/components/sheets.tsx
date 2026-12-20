@@ -96,7 +96,7 @@ export function NewChatSheet({
     }
   }
   return (
-    <Sheet open={open} onClose={onClose} title="New chat">
+    <Sheet open={open} onClose={onClose} title="New room">
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -104,7 +104,7 @@ export function NewChatSheet({
         }}
       >
         <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300" htmlFor="chat-title">
-          Group name <span className="font-normal text-slate-400">(optional)</span>
+          Room name <span className="font-normal text-slate-400">(optional)</span>
         </label>
         <input
           id="chat-title"
@@ -115,7 +115,7 @@ export function NewChatSheet({
           className="mb-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20 dark:border-white/10 dark:bg-ink-900 dark:text-white"
         />
         <p className="mb-5 text-sm text-slate-500 dark:text-slate-400">
-          Leave it empty for a one-to-one chat. You'll get an invite link to send next.
+          Share the link with your group. Anyone with it can join and read past messages.
         </p>
         <Button type="submit" className="w-full" disabled={busy}>
           Create and get invite link
