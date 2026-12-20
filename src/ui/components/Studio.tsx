@@ -217,7 +217,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
           {(['once','ten','day','keep','story'] as const).map(k => <option key={k} value={k} disabled={!!to && k === 'story'}>{modeName[k]}{k === 'story' ? ' · 24h' : ''}</option>)}
         </select>
       </label>}
-      <p className="text-xs text-slate-600 dark:text-slate-300">{to ? 'Only you and the selected device can open the media. Room members can see sender, recipient, reactions and opening activity.' : 'Shared with this whole room.'} {limited(mode) && 'One opening per recipient. Expires after 24 hours. Opening shares your name. '}Recipients can save copies.</p>
+      <p className="text-xs text-slate-600 dark:text-slate-300">{to ? 'Only you and the selected device can open the media or see when it’s opened. Room members can see sender, recipient and reactions.' : 'Shared with this whole room.'} {limited(mode) && (to ? 'One opening, then it’s removed from both devices. ' : 'One opening per person. Opening shares their name. ') + 'Expires after 24 hours. '}Sotto can’t detect screenshots, and recipients can save copies.</p>
       {error && <p role="alert" className="text-rose-600">{error}</p>}
       <Button className="w-full" disabled={busy || !ready || (initial === 'hunt' && !caption.trim())} onClick={() => void send()}>
         {progress !== null ? 'Sending ' + progress + '%' : game ? 'Start challenge' : mode === 'story' ? 'Add to story' : to ? 'Send to person' : 'Send to room'}

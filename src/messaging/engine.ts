@@ -12,7 +12,10 @@
  * It knows nothing about the UI or about Trystero: it talks to a Store and a
  * RoomTransport, which is what makes it testable with in-memory fakes.
  */
-import { inboxPublic, encryptDirect, decryptDirect } from '../crypto/direct'
+import {
+  decryptDirect, decryptLegacy, encryptDirect, INBOX_KEEP_MS, INBOX_ROTATE_MS, legacyInboxKey, newInboxKey, type InboxKey,
+} from '../crypto/direct'
+import { fromB64u, fromUtf8, toB64u, utf8 } from '../crypto/encoding'
 import type { Identity } from '../crypto/identity'
 import { deriveRoomKeys, type RoomKeys } from '../crypto/room'
 import { openEvent, sealEvent, signHello, verifyHello } from '../crypto/seal'
@@ -28,7 +31,7 @@ import {
   type SealedEvent,
 } from '../protocol/schema'
 import type { RoomTransport, TransportFactory, TransportIssue } from '../network/transport'
-import type { RoomRecord, SelfRecord, Store, StoredEvent } from '../storage/types'
+import type { OpenedDirect, RoomRecord, SelfRecord, Store, StoredEvent } from '../storage/types'
 import { Backoff } from './backoff'
 import { seedShare } from './cards'
 import { buildSummary, chunk, missingFrom } from './sync'
@@ -217,6 +220,7 @@ export class RoomEngine {
   private async onTick() {
     if (!this.running) return
     await this.expireAndPrune()
+    await this.ensureInboxPublished(await this.rotateInbox())
     const peers = this.transport?.peers() ?? []
     if (peers.length > 0) {
       this.sendSummary()
@@ -376,16 +380,102 @@ export class RoomEngine {
     const entries = (await this.events()).filter(e => e.type === 'inbox' && e.inner && e.from === pub)
     const latest = entries.sort((a, b) => b.seq - a.seq)[0]
     if (!latest) throw Error('Wait for this person to connect with an updated version of Sotto.')
-    return (latest.inner!.body as BodyByType['inbox']).key
+    return latest.inner!.body as BodyByType['inbox']
   }
 
+  /** Every inbox key this device can still use in this room, newest last. */
+  private async ownInboxKeys(): Promise<InboxKey[]> {
+    return [await legacyInboxKey(this.identity, this.roomId), ...(this.room.inboxKeys ?? [])]
+  }
+
+  /** Make sure a current random inbox key exists, rotating daily and forgetting week-old keys. */
+  private async rotateInbox(): Promise<InboxKey> {
+    return this.locked(async () => {
+      const now = this.now()
+      const keys = (this.room.inboxKeys ?? []).filter(k => now - k.created < INBOX_KEEP_MS)
+      let current = keys.at(-1)
+      if (!current || now - current.created >= INBOX_ROTATE_MS) {
+        current = newInboxKey(now)
+        keys.push(current)
+      }
+      if (keys.length !== this.room.inboxKeys?.length || keys.at(-1) !== this.room.inboxKeys.at(-1)) {
+        await this.updateRoom({ inboxKeys: keys })
+      }
+      return current
+    })
+  }
+
+  /** Encrypt a direct snap (format 3). The recipient must have published a rotating inbox key. */
   async sealDirect(to: string, caption: string, media: Uint8Array) {
-    return encryptDirect(this.identity, this.roomId, to, await this.inboxFor(to), caption, media)
+    const inbox = await this.inboxFor(to)
+    if (!inbox.fs) throw Error('Ask this person to update Sotto before sending them a private snap.')
+    const mine = await this.rotateInbox()
+    await this.ensureInboxPublished(mine)
+    return encryptDirect(this.roomId, this.identity.publicKey, to, inbox.key, mine, caption, media)
   }
 
-  async readDirect(from: string, to: string, cipher: Uint8Array) {
-    const peer = from === this.identity.publicKey ? to : from
-    return decryptDirect(this.identity, this.roomId, from, to, await this.inboxFor(peer), cipher)
+  async readDirect(from: string, to: string, cipher: Uint8Array, enc?: 3) {
+    const self = this.identity.publicKey
+    const keys = await this.ownInboxKeys()
+    if (enc === 3) return decryptDirect(this.roomId, self, from, to, keys, cipher)
+    const peer = from === self ? to : from
+    return decryptLegacy(this.roomId, self, from, to, keys, (await this.inboxFor(peer)).key, cipher)
+  }
+
+  /**
+   * Record that we opened a snap and remove what we no longer need.
+   * Direct snap: a receipt only its sender can read, then our copy of the
+   * media goes. Room snap: a public receipt, and for one-opening and
+   * ten-second snaps our own copy of the media goes (the sender and other
+   * members keep theirs until expiry).
+   */
+  async markOpened(snap: { id: string; from: string; to?: string; mode: string; parts: string[]; exp?: number }) {
+    const self = this.identity.publicKey
+    const limited = snap.mode === 'once' || snap.mode === 'ten'
+    const options = snap.exp === undefined ? {} : { exp: snap.exp }
+    if (snap.to === self) {
+      const inbox = await this.inboxFor(snap.from)
+      if (inbox.fs) {
+        const mine = await this.rotateInbox()
+        await this.ensureInboxPublished(mine)
+        const box = await encryptDirect(this.roomId, self, snap.from, inbox.key, mine, '', utf8(snap.id))
+        await this.publish('opened', { box: toB64u(box) }, options)
+      } else {
+        await this.publish('opened', { target: snap.id }, options) // the sender's client can't read private receipts yet
+      }
+      await this.locked(async () => {
+        await this.rememberOpened({ id: snap.id, by: self, ...options })
+        if (limited) await this.bury(snap.parts)
+      })
+    } else {
+      await this.publish('opened', { target: snap.id }, options)
+      if (limited && snap.from !== self) await this.locked(() => this.bury(snap.parts))
+    }
+    this.emit()
+  }
+
+  private async rememberOpened(entry: OpenedDirect) {
+    const list = this.room.openedDirect ?? []
+    if (list.some(o => o.id === entry.id && o.by === entry.by)) return
+    await this.updateRoom({ openedDirect: [...list, entry] })
+  }
+
+  /** A private receipt arrived. If it's for one of our direct snaps, note it and drop one-time media. Runs inside `locked`. */
+  private async readReceiptBox(record: StoredEvent) {
+    const self = this.identity.publicKey
+    const body = record.inner!.body as { box: string }
+    let target: string
+    try {
+      target = fromUtf8((await decryptDirect(this.roomId, self, record.from, self,
+        this.room.inboxKeys ?? [], fromB64u(body.box))).bytes)
+    } catch { return } // addressed to someone else, or a key we've already deleted
+    const snap = await this.deps.store.getEvent(target)
+    const inner = snap?.inner
+    if (!snap || snap.room !== this.roomId || snap.from !== self || inner?.type !== 'snap') return
+    const s = inner.body as BodyByType['snap']
+    if (s.to !== record.from) return
+    await this.rememberOpened(snap.exp === undefined ? { id: target, by: record.from } : { id: target, by: record.from, exp: snap.exp })
+    if (s.mode === 'once' || s.mode === 'ten') await this.bury(s.parts)
   }
 
   /** This device's fair-deal contribution for a card round (see cards.ts). */
@@ -560,10 +650,14 @@ export class RoomEngine {
     if (!body || body.name !== p.name || body.emoji !== p.emoji || body.color !== p.color) {
       await this.publishProfile()
     }
-    const key = await inboxPublic(self.identity, this.roomId)
-    if (!events.some(e => e.from === self.identity.publicKey && e.type === 'inbox' &&
-      (e.inner?.body as BodyByType['inbox'] | undefined)?.key === key)) {
-      await this.publish('inbox', { key })
+    await this.ensureInboxPublished(await this.rotateInbox(), events)
+  }
+
+  private async ensureInboxPublished(key: InboxKey, events?: StoredEvent[]) {
+    const self = this.identity.publicKey
+    if (!(events ?? await this.events()).some(e => e.from === self && e.type === 'inbox' &&
+      (e.inner?.body as BodyByType['inbox'] | undefined)?.key === key.pub)) {
+      await this.publish('inbox', { key: key.pub, fs: true })
     }
   }
 
@@ -781,6 +875,9 @@ export class RoomEngine {
     if ((inner.type === 'chat' || inner.type === 'snap') && !expired) patch.lastActivity = Math.max(this.room.lastActivity, now)
     await this.updateRoom(patch, record)
     this.stats.stored++
+    if (!expired && inner.type === 'opened' && 'box' in inner.body && inner.from !== this.identity.publicKey) {
+      await this.readReceiptBox(record)
+    }
     return record
   }
 
@@ -801,7 +898,26 @@ export class RoomEngine {
           .slice(0, overflow)
           .forEach((e) => toBury.add(e))
       }
-      for (const e of toBury) {
+      await this.buryEvents(toBury)
+      const openedDirect = (this.room.openedDirect ?? []).filter(o => o.exp === undefined || o.exp > now)
+      if (openedDirect.length !== (this.room.openedDirect?.length ?? 0)) await this.updateRoom({ openedDirect })
+      // Forward secrecy: forget old inbox keys. The newest stays until a replacement is published.
+      const keys = this.room.inboxKeys ?? []
+      const kept = keys.filter((k, i) => i === keys.length - 1 || now - k.created < INBOX_KEEP_MS)
+      if (kept.length !== keys.length) await this.updateRoom({ inboxKeys: kept })
+      if (toBury.size) this.emit()
+      return toBury.size
+    })
+  }
+
+  /** Replace events with tombstones by id, e.g. media nobody needs after a one-time opening. Must run inside `locked`. */
+  private async bury(ids: string[]) {
+    const found = await Promise.all(ids.map(id => this.deps.store.getEvent(id)))
+    await this.buryEvents(found.filter((e): e is StoredEvent => !!e && e.room === this.roomId && !e.gone))
+  }
+
+  private async buryEvents(events: Iterable<StoredEvent>) {
+      for (const e of events) {
         const tomb: StoredEvent = {
           id: e.id,
           room: e.room,
@@ -817,9 +933,6 @@ export class RoomEngine {
         if (e.acked !== undefined) tomb.acked = e.acked
         await this.deps.store.putEvent(tomb)
       }
-      if (toBury.size) this.emit()
-      return toBury.size
-    })
   }
 }
 

@@ -12,6 +12,8 @@ shuffle delivery order and block specific peer pairs.
 | Encryption | round-trip; sender, type and text absent from the envelope; wrong key fails | `crypto/crypto.test.ts` |
 | Tampering | flipped ciphertext caught by the id check; recomputed id still caught by AES-GCM; envelope moved to another room rejected | `crypto/crypto.test.ts` |
 | Authentication | a member re-encrypting a signed payload under another member's name is rejected; hello proofs bound to the transport id | `crypto/crypto.test.ts`, `messaging/engine.test.ts` |
+| Direct snaps | format 3 opens for sender and recipient only; replay under another sender, recipient or room fails; fresh ephemeral key per payload; unreadable once inbox keys are deleted, even with the seed; legacy format 2 still readable | `crypto/crypto.test.ts` |
+| Snap lifecycle | private receipt hides the target from relays; sender learns of the opening; one-time media removed at both ends; room snaps removed only for the opener; daily inbox rotation and eight-day deletion; bounded receipt and snap shapes | `messaging/snaps.test.ts` |
 | Schema | strict validators: unknown fields and types, sizes, control characters, emoji, colours, frame shapes | `protocol/schema.test.ts` |
 | Sync algorithm | summaries with gaps, exact missing sets, tombstones counted as held | `messaging/sync.test.ts` |
 | Long history | 3,000 events sync despite a missing first sequence and capped summaries | `messaging/sync.test.ts` |

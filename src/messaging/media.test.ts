@@ -74,8 +74,8 @@ describe('media and game events', () => {
       await online(b)
       await until(async () => (await snaps(b))[0]?.data.length === 4)
       const data = concatBytes(...decodeMedia((await snaps(b))[0]!))
-      await expect(c.engine!.readDirect(sender, recipient, data)).rejects.toThrow()
-      const opened = await b.engine!.readDirect(sender, recipient, data)
+      await expect(c.engine!.readDirect(sender, recipient, data, 3)).rejects.toThrow()
+      const opened = await b.engine!.readDirect(sender, recipient, data, 3)
       expect(opened.caption).toBe('Just B')
       expect(opened.bytes).toEqual(bytes)
       now += 86_400_001

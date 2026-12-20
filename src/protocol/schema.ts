@@ -18,6 +18,8 @@ export const PROTOCOL_VERSION = 2 as const
 export const LIMITS = {
   /** Max characters of chat text. */
   textChars: 4000,
+  /** Max base64url characters of a private opening receipt. */
+  boxChars: 600,
   partChars: 15000,
   parts: 96,
   displayNameChars: 40,
@@ -49,6 +51,8 @@ export type Mode = typeof modes[number]
 export type Format = typeof formats[number]
 export interface SnapBody {
   to?: string
+  /** Direct payload format. 3 = forward secret (see crypto/direct.ts). Absent = legacy format 2. */
+  enc?: 3
   parts: string[]
   mode: Mode
   mime: Format
@@ -87,10 +91,12 @@ export interface RoomBody {
 }
 
 export interface BodyByType {
-  inbox: { key: string }
+  /** fs: the key is a random, rotating format 3 inbox key rather than the legacy derived one. */
+  inbox: { key: string; fs?: true }
   snap: SnapBody
   part: { data: string }
-  opened: { target: string }
+  /** target: public opening. box: a direct payload, readable only by the snap's sender, naming the target. */
+  opened: { target: string } | { box: string }
   thread: ThreadBody
   chat: ChatBody
   reaction: ReactionBody
@@ -190,7 +196,7 @@ function validBody(type: EventType, body: unknown): boolean {
   if (!isObj(body)) return false
   switch (type) {
     case 'inbox':
-      return hasOnlyKeys(body, ['key']) && isPub(body.key)
+      return hasOnlyKeys(body, ['key', 'fs']) && isPub(body.key) && (body.fs === undefined || body.fs === true)
     case 'part':
       return hasOnlyKeys(body, ['data']) && isStr(body.data, LIMITS.partChars, 2) &&
         body.data.length % 4 !== 1 && isB64u(body.data)
@@ -199,9 +205,11 @@ function validBody(type: EventType, body: unknown): boolean {
         isStr(body.text, 500, 1) && !!body.text.trim() && cleanText(body.text) &&
         (body.award === undefined || isEventId(body.award))
     case 'opened':
-      return hasOnlyKeys(body, ['target']) && isEventId(body.target)
+      return (hasOnlyKeys(body, ['target']) && isEventId(body.target)) ||
+        (hasOnlyKeys(body, ['box']) && isStr(body.box, LIMITS.boxChars, 300) && isB64u(body.box))
     case 'snap':
-      return hasOnlyKeys(body, ['parts', 'mime', 'mode', 'caption', 'replyTo', 'to']) &&
+      return hasOnlyKeys(body, ['parts', 'mime', 'mode', 'caption', 'replyTo', 'to', 'enc']) &&
+        (body.enc === undefined || (body.enc === 3 && body.to !== undefined)) &&
         isIdList(body.parts) && body.parts.length > 0 && body.parts.length <= LIMITS.parts &&
         new Set(body.parts).size === body.parts.length && formats.some(x => x === body.mime) &&
         modes.some(x => x === body.mode) && isStr(body.caption, 240) && cleanText(body.caption) &&

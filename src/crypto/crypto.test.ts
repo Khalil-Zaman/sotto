@@ -3,6 +3,7 @@ import { fromB64u, toB64u, canonicalJson } from './encoding'
 import { generateIdentity, identityFromSecret, safetyCode, sign, verify } from './identity'
 import { deriveRoomKeys, newRoomSecret, roomIdFromSecret } from './room'
 import { openEvent, sealEvent, signHello, verifyHello } from './seal'
+import { decryptDirect, decryptLegacy, encryptDirect, encryptLegacy, legacyInboxKey, newInboxKey } from './direct'
 import type { InnerEvent, SealedEvent } from '../protocol/schema'
 
 async function sample(text = 'hello') {
@@ -172,5 +173,54 @@ describe('hello', () => {
     expect(verifyHello(id.publicKey, 'room', 'peerA', 5, sig)).toBe(true)
     expect(verifyHello(id.publicKey, 'room', 'peerB', 5, sig)).toBe(false)
     expect(verifyHello(id.publicKey, 'other', 'peerA', 5, sig)).toBe(false)
+  })
+})
+
+describe('direct payloads (format 3)', () => {
+  const room = 'A'.repeat(22)
+  const [alice, bob, carol] = [generateIdentity(), generateIdentity(), generateIdentity()]
+  const media = new Uint8Array([1, 2, 3, 4, 5])
+
+  it('opens for the recipient and the sender only', async () => {
+    const a = newInboxKey(0), b = newInboxKey(0), c = newInboxKey(0)
+    const blob = await encryptDirect(room, alice.publicKey, bob.publicKey, b.pub, a, 'hi Bob', media)
+    for (const [self, keys] of [[bob.publicKey, [b]], [alice.publicKey, [a]]] as const) {
+      const out = await decryptDirect(room, self, alice.publicKey, bob.publicKey, [...keys], blob)
+      expect(out.caption).toBe('hi Bob')
+      expect(out.bytes).toEqual(media)
+    }
+    await expect(decryptDirect(room, carol.publicKey, alice.publicKey, bob.publicKey, [c], blob)).rejects.toThrow()
+    await expect(decryptDirect(room, bob.publicKey, alice.publicKey, bob.publicKey, [c], blob)).rejects.toThrow()
+  })
+
+  it('fails when replayed under another sender, recipient or room', async () => {
+    const a = newInboxKey(0), b = newInboxKey(0)
+    const blob = await encryptDirect(room, alice.publicKey, bob.publicKey, b.pub, a, '', media)
+    await expect(decryptDirect(room, bob.publicKey, carol.publicKey, bob.publicKey, [b], blob)).rejects.toThrow()
+    await expect(decryptDirect('B'.repeat(22), bob.publicKey, alice.publicKey, bob.publicKey, [b], blob)).rejects.toThrow()
+    const tampered = blob.slice()
+    tampered[tampered.length - 1]! ^= 1
+    await expect(decryptDirect(room, bob.publicKey, alice.publicKey, bob.publicKey, [b], tampered)).rejects.toThrow()
+  })
+
+  it('uses a fresh ephemeral key, so the same snap never encrypts the same way twice', async () => {
+    const a = newInboxKey(0), b = newInboxKey(0)
+    const one = await encryptDirect(room, alice.publicKey, bob.publicKey, b.pub, a, '', media)
+    const two = await encryptDirect(room, alice.publicKey, bob.publicKey, b.pub, a, '', media)
+    expect(toB64u(one.subarray(64, 96))).not.toBe(toB64u(two.subarray(64, 96)))
+  })
+
+  it('is unreadable once the inbox keys are deleted, even with the device seed', async () => {
+    const a = newInboxKey(0), b = newInboxKey(0)
+    const blob = await encryptDirect(room, alice.publicKey, bob.publicKey, b.pub, a, '', media)
+    const fromSeed = await legacyInboxKey(bob, room)
+    await expect(decryptDirect(room, bob.publicKey, alice.publicKey, bob.publicKey, [fromSeed], blob)).rejects.toThrow()
+  })
+
+  it('still reads legacy format 2 snaps', async () => {
+    const a = await legacyInboxKey(alice, room), b = await legacyInboxKey(bob, room)
+    const old = await encryptLegacy(room, alice.publicKey, bob.publicKey, a, b.pub, 'old', media)
+    const out = await decryptLegacy(room, bob.publicKey, alice.publicKey, bob.publicKey, [newInboxKey(0), b], a.pub, old)
+    expect(out.caption).toBe('old')
   })
 })

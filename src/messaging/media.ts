@@ -1,6 +1,6 @@
 import { fromB64u, toB64u } from '../crypto/encoding'
 import { LIMITS, type SnapBody, type ThreadBody, type BodyByType, type Mode } from '../protocol/schema'
-import type { StoredEvent } from '../storage/types'
+import type { OpenedDirect, StoredEvent } from '../storage/types'
 import type { RoomEngine } from './engine'
 
 export interface Snap extends SnapBody {
@@ -23,15 +23,20 @@ export const limited = (mode: Mode) => mode === 'once' || mode === 'ten'
 export const mediaLabel = (s: Snap) => challenge(s.mode) ? challengeNames[s.mode] :
   s.mime.startsWith('video') ? 'Video' : s.mime.startsWith('audio') ? 'Voice note' : 'Photo'
 
-export function mediaView(live: StoredEvent[], self: string) {
+/**
+ * openedDirect: direct snaps this device privately knows were opened. Private
+ * receipts can't be read by anyone else, so other members never learn who
+ * opened a direct snap.
+ */
+export function mediaView(live: StoredEvent[], self: string, openedDirect: OpenedDirect[] = []) {
   const parts = new Map<string, StoredEvent>()
   const viewers = new Map<string, Set<string>>()
   const notes = new Map<string, Note[]>()
   const snaps: Snap[] = []
   for (const e of live) {
     if (e.type === 'part') parts.set(e.id, e)
-    if (e.type === 'opened') {
-      const { target } = e.inner!.body as BodyByType['opened']
+    if (e.type === 'opened' && 'target' in e.inner!.body) {
+      const { target } = e.inner!.body
       const pubs = viewers.get(target) ?? new Set<string>()
       pubs.add(e.from)
       viewers.set(target, pubs)
@@ -42,6 +47,11 @@ export function mediaView(live: StoredEvent[], self: string) {
       list.push({ ...body, votes: [], id: e.id, from: e.from, ts: e.ts })
       notes.set(body.root, list)
     }
+  }
+  for (const o of openedDirect) {
+    const pubs = viewers.get(o.id) ?? new Set<string>()
+    pubs.add(o.by)
+    viewers.set(o.id, pubs)
   }
   for (const e of live) {
     if (e.type !== 'snap') continue
@@ -66,7 +76,7 @@ export async function sendMedia(engine: RoomEngine, bytes: Uint8Array, body: Omi
   progress: (percent: number) => void = () => {}, now = Date.now()) {
   if (body.to) {
     bytes = await engine.sealDirect(body.to, body.caption, bytes)
-    body = { ...body, caption: '' }
+    body = { ...body, caption: '', enc: 3 }
   }
   if (!bytes.length || bytes.length > maxBytes) throw new Error('Choose a smaller file (up to 1 MB).')
   const exp = limited(body.mode) || body.mode === 'day' || body.mode === 'story' ? now + 86_400_000 : undefined
