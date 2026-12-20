@@ -66,7 +66,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
       <div className="text-slate-900 dark:text-slate-100">
         {round && isCardRound(round) ? (
           <>
-            <CardTable round={round} self={self} name={name} busy={busy} send={send} />
+            <CardTable round={round} self={self} name={name} busy={busy} send={send} seed={id => engine.cardSeed(id)} />
             <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
               <button className="py-3" onClick={() => select('')}>All games</button>
               {!!round.table?.winners.length && <button disabled={busy} onClick={() => void send(cardInvite(round.kind))}>Play again</button>}

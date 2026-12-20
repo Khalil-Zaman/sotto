@@ -42,6 +42,8 @@ export interface MessageView {
   queued?: boolean
   deliveredTo: string[]
   readBy: string[]
+  /** A game move that didn't count, e.g. a concurrent move reached the same turn first. */
+  superseded?: boolean
 }
 
 export interface RoomView extends ReturnType<typeof mediaView>, ReturnType<typeof roomGames> {
@@ -190,7 +192,14 @@ export function buildRoomView(
   }
   const gameLog = new Map<string, MessageView[]>()
   const timeline = messages.filter(m => {
-    const game = games.byMessage.get(m.id)
+    let game = games.byMessage.get(m.id)
+    if (!game && m.text.startsWith('🎲 ') && m.replyTo) {
+      // A move that replied into a game but wasn't accepted, usually because
+      // another device's move for the same turn sorted first after an offline
+      // fork. Keep it in that game's history, marked, rather than in the chat.
+      game = games.byMessage.get(m.replyTo.id)
+      if (game) m.superseded = true
+    }
     if (!game || game.id === m.id) return true
     const log = gameLog.get(game.id) ?? []
     log.push(m)
