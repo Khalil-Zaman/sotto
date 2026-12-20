@@ -182,7 +182,7 @@ export function buildRoomView(
   })
 
   const games = roomGames(messages)
-  const media = mediaView(live, selfPub)
+  const media = mediaView(live, selfPub, room.openedDirect)
   for (const snap of media.snaps) {
     snap.reactions = [...(reactionsByTarget.get(snap.id) ?? [])].map(([emoji, by]) => ({
       emoji, count: by.length, mine: by.includes(selfPub),

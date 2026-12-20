@@ -87,10 +87,10 @@ under exactly one version. All events use the same clocks, persistence, acknowle
 
 | Event | Use |
 | --- | --- |
-| inbox | Signed per-room X25519 public key |
+| inbox | Signed per-room X25519 public key. `fs: true` marks a random rotating key (format 3) |
 | part | Up to 15,000 base64url characters of media |
-| snap | Ordered list of 1–96 unique part IDs, validated format, mode, caption and optional target or reply |
-| opened | Explicit media opening receipt for one snap |
+| snap | Ordered list of 1–96 unique part IDs, validated format, mode, caption and optional target or reply. `enc: 3` marks a format 3 direct payload |
+| opened | Opening receipt: `{target}` in public for room snaps, or `{box}` (a direct payload only the snap's sender can open) for direct snaps |
 | thread | Game root ID, discussion text and optional winning entry ID |
 
 Photos are redrawn to a canvas, scaled to at most 1080 pixels per side and exported as JPEG.
@@ -101,12 +101,49 @@ Closing the app mid-send may leave unreferenced parts in history until expiry or
 A one-opening viewer commits its signed opening receipt before showing the media. Expiring manifests,
 parts and opening receipts share a deadline. The engine replaces expired records with tombstones.
 
-For direct snaps, each device derives a distinct per-room inbox secret using HKDF-SHA256 with
-the device seed, room ID salt and `sotto/v2/inbox` label. A signed inbox event publishes the
-X25519 public key. The sender and recipient use X25519 and HKDF-SHA256 with the room ID salt and
-`sotto/v2/direct/<sender>/<recipient>` label. The inner AES-GCM payload contains a two-byte
-caption length, UTF-8 caption and media bytes, with a random 12-byte IV prepended to the ciphertext.
-The outer signed room events bind the manifest, both identities and ordered chunk IDs.
+### Direct snaps (format 3, forward secret)
+
+Each device keeps random per-room X25519 inbox keys in its room record. It starts a new key daily,
+publishes it as a signed `inbox` event with `fs: true`, and deletes keys after eight days (seven days
+of relay retention plus a margin). Keys never leave the device: identity backups don't include them.
+
+Every payload uses a fresh ephemeral X25519 key and a fresh 32-byte content key K
+(see `crypto/direct.ts`):
+
+```
+header = recipientInbox(32) | senderInbox(32) | ephemeral(32)
+wrapR  = AES-GCM(HKDF(X25519(eph, recipientInbox), salt=room, "sotto/v2/direct3/recipient/<from>/<to>" | header), K)
+wrapS  = AES-GCM(HKDF(senderInboxSecret,           salt=room, "sotto/v2/direct3/sender/<from>/<to>"    | header), K)
+body   = AES-GCM(K, captionLength(2) | caption | media, aad=header)
+blob   = header | wrapR | wrapS | iv | body
+```
+
+The ephemeral secret is discarded after sending. Once both devices delete the named inbox keys,
+nobody can open the payload again, even with the device seed. wrapS lets the sender preview their
+own snap with their (also rotating) inbox key. Both identities are bound into the labels, so a
+member who republishes someone else's ciphertext under their own name can't get it opened.
+A sender only writes format 3 to a recipient whose latest inbox event has `fs: true`. It refuses
+older recipients and never falls back.
+
+Format 2 (static keys derived from the device seed with `sotto/v2/inbox`) is still readable and
+never written. Snaps without `enc` use it.
+
+### Opening receipts and deletion
+
+Room snaps get a public `{target}` receipt, as before. Direct snaps get a private `{box}` receipt:
+a format 3 payload addressed to the snap's sender whose plaintext is the snap ID. Other members
+see that the recipient opened *something* privately, but not which snap. Sender and recipient
+record the opening in `openedDirect` in their room record, dropped at the snap's expiry.
+
+After a one-opening or ten-second snap is opened:
+- **Direct:** the recipient replaces the parts with tombstones straight away. The sender does the
+  same when the private receipt arrives.
+- **Room:** only the device that opened it drops its own parts. The sender and other members
+  keep theirs until expiry, because other members still need to open it.
+
+Relaying members can't read the private receipt, so they keep direct ciphertext until expiry.
+That's the cost of keeping openings private.
+
 Other room devices store and relay the ciphertext. This design is experimental and needs independent review.
 
 ## Wire frames

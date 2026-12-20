@@ -16,17 +16,22 @@ The media limit is about 1 MB. Camera capture and supported audio/video formats 
 Use **Reply** on a chat message, then tap the camera to attach a photo reply.
 
 Choose the whole room or a particular device under **Audience**. A direct snap needs that person's
-updated device to have published its inbox key. The media and caption receive an extra layer of
-encryption. Other members can relay them and see metadata, including who sent what kind of snap to
-whom, when it was opened and reactions. Check safety codes in room details before choosing a device.
+updated device to have published its inbox key. The media and caption receive an extra, forward-secret
+layer of encryption: keys rotate daily and are deleted after a week, so a stolen device or backup can't
+open older private snaps. Other members can relay them and see who sent what kind of snap to whom,
+and reactions. Only the sender learns when a private snap is opened. Check safety codes in room
+details before choosing a device.
 
 **View once** allows a single opening per recipient. **10 seconds** also closes the viewer after
 ten seconds. Both expire after 24 hours. **24 hours** allows repeat views until expiry. **Keep**
 follows normal room history retention. **Room story** shares a moment with the whole room for 24 hours.
-Opening a snap publishes an opening receipt even if chat read receipts are disabled.
+Opening a snap publishes an opening receipt even if chat read receipts are disabled. For a room
+snap the whole room sees it. For a private snap only the sender does.
 
-These are best-effort limits. Copies can remain on devices until they run cleanup. A recipient
-can capture the screen or keep the data. The sender can preview their own snaps. Keep sensitive
+After a one-time snap is opened, the opener's device deletes its copy, and for a private snap so
+does the sender's. Other members and relays keep encrypted copies until expiry. These are
+best-effort limits. **Sotto can't detect or block screenshots or screen recording**, and a recipient
+can keep the data with a modified app. The sender can preview their own snaps. Keep sensitive
 material out of experimental rooms.
 
 ### Play together

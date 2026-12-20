@@ -50,13 +50,25 @@ than a public issue. Include steps to reproduce and the commit you tested.
 
 All members can see game discussions, guesses, shared stories and room snaps. Card hands are hidden
 in the UI and recoverable from game history. Individual snaps have additional recipient encryption
-for the caption and media. All peers still see routing, format, timing, size, opening and reaction
-metadata. The device seed also derives its inbox secret. A backup or device compromise exposes past
-direct snaps when the ciphertext is available. There is no forward secrecy or independent review.
+for the caption and media. All peers still see routing, format, timing, size and reaction metadata.
 
-One-opening and ten-second modes are UI limits. A signed receipt is stored before display. Data may
-remain until expiry. A modified client, cleared history, alternate device identity or screen recording
-can defeat these limits. Camera and microphone access is requested only on recording actions.
+**Forward secrecy for direct snaps (format 3).** Each payload uses a fresh ephemeral key. Inbox keys
+are random, rotate daily, are deleted after eight days and aren't in identity backups. A later device
+or backup compromise can't open direct snaps whose inbox keys are already deleted, including copies
+kept by relays. Within the eight-day window, a compromised device can still open what it holds. Deletion
+from IndexedDB is best effort: the browser may leave old data on disk. Legacy format 2 snaps, from
+before this change, have no forward secrecy.
+
+**Openings.** Room snap openings are public to the room. Direct snap openings go in a receipt only the
+sender can decrypt. Other members learn that the recipient sent a private receipt, and when, but not
+for which snap. With only one recent direct snap between two people, timing may give it away.
+
+One-opening and ten-second modes are best effort. A signed receipt is stored before display.
+After opening, the opener's device deletes its copy of the media, and for direct snaps so does the
+sender's. Other members, the sender of a room snap and relays keep encrypted copies until expiry.
+A modified client, cleared history, alternate device identity or screen recording can defeat these
+limits. **Browsers can't detect or block screenshots or screen recording**, and the app says so
+before a one-time snap is opened. Camera and microphone access is requested only on recording actions.
 Deployment headers allow self-origin capture and restrict audio and video playback to local blob URLs.
 
 ## Cryptographic choices
@@ -66,6 +78,7 @@ Deployment headers allow self-origin capture and restrict audio and video playba
 | Signatures | Ed25519 | `@noble/curves` (widely used pure JS, the same on every browser) |
 | Message encryption | AES-256-GCM, 96-bit random nonce | WebCrypto |
 | Key derivation | HKDF-SHA256 with domain-separated labels | WebCrypto |
+| Direct snaps and private receipts | X25519 (ephemeral × rotating inbox) + HKDF-SHA256 + AES-256-GCM | `@noble/curves`, WebCrypto |
 | Hashing / IDs | SHA-256 | WebCrypto |
 | Randomness | `crypto.getRandomValues` | browser CSPRNG |
 | Signalling encryption | AES-GCM, PBKDF2-SHA256 (600k iterations) from our derived password | Trystero |

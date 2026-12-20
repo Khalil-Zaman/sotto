@@ -67,7 +67,7 @@ export function Snaps({ room, engine, page, select }: {
               })}
             </div>
             <Button className="w-full" onClick={() => select({ create: 'once' })}>New snap</Button>
-            <p className="mt-3 text-xs text-slate-500">Opening a snap shares your name with the room.</p>
+            <p className="mt-3 text-xs text-slate-500">Opening a room snap shares your name with the room. Opening a private snap tells only its sender.</p>
             {feed.map(s => (
               <button key={s.id} disabled={consumed(s)} onClick={() => select({ id: s.id })}
                 className="flex w-full items-center gap-3 border-b border-slate-400/25 py-4 text-left disabled:opacity-60">
@@ -89,6 +89,12 @@ export function Snaps({ room, engine, page, select }: {
   )
 }
 
+export function ScreenshotNote() {
+  return <p className="text-xs text-slate-600 dark:text-slate-300">
+    Sotto can’t detect or block screenshots or screen recording, so the sender won’t be told if you capture this.
+  </p>
+}
+
 function Content({ snap }: { snap: Snap }) {
   const blob = useMemo(() => {
     try { return new Blob(decodeMedia(snap).map(bufferSource), { type: snap.mime }) }
@@ -107,6 +113,10 @@ function Viewer({ snap: s, room, engine, self, name, select, next }: {
 }) {
   const mine = s.from === self
   const one = limited(s.mode) && !mine
+  // Opening a one-time snap removes our copy of its media, so keep what we
+  // decoded for as long as this viewer is on screen.
+  const [held, setHeld] = useState<Snap>()
+  const shown = held ?? s
   const [direct, setDirect] = useState<{ blob: Blob; caption: string }>()
   const [unavailable, setUnavailable] = useState(false)
   const complete = s.data.length === s.parts.length
@@ -114,7 +124,7 @@ function Viewer({ snap: s, room, engine, self, name, select, next }: {
     if (!s.to || !complete) return
     let active = true
     const decrypt = async () => {
-      const { caption, bytes } = await engine.readDirect(s.from, s.to!, concatBytes(...decodeMedia(s)))
+      const { caption, bytes } = await engine.readDirect(s.from, s.to!, concatBytes(...decodeMedia(s)), s.enc)
       if (active) setDirect({ caption, blob: new Blob([bufferSource(bytes)], { type: s.mime }) })
     }
     void decrypt().catch(() => { if (active) setUnavailable(true) })
@@ -141,18 +151,23 @@ function Viewer({ snap: s, room, engine, self, name, select, next }: {
       window.removeEventListener('pagehide', back)
     }
   }, [visible, one, s.mode, back])
-  if (s.data.length < s.parts.length) return <p>Waiting for media… {s.data.length}/{s.parts.length}</p>
+  if (!visible && !opening && one && s.opened.includes(self)) return <p>Already opened</p>
+  if (mine && limited(s.mode) && s.opened.length && shown.data.length < shown.parts.length)
+    return <p>Opened by {s.opened.map(name).join(', ')}. The media has been removed.</p>
+  if (shown.data.length < shown.parts.length) return <p>Waiting for media… {shown.data.length}/{shown.parts.length}</p>
   if (s.to && !direct) return unavailable ? <p role="alert">Couldn’t open this private snap. Wait for both devices to sync and try again.</p> : <p>Preparing snap…</p>
   if (!visible) {
-    if (!opening && one && s.opened.includes(self)) return <p>Already opened</p>
     return <div className="space-y-4">
-      <p>Opening shares your name with the room.{one && ' You can only open this once.'}</p>
+      <p>{s.to ? 'Only ' + name(s.from) + ' learns that you opened it.' : 'Opening shares your name with the room.'}
+        {one && ' You can only open this once, then it’s removed from this device.'}</p>
+      {one && <ScreenshotNote />}
       <Button className="w-full" disabled={opening} onClick={async () => {
         setOpening(true)
         try {
-          await engine.publish('opened', { target: s.id }, { exp: s.exp })
+          setHeld({ ...s, data: [...s.data] })
+          await engine.markOpened(s)
           setVisible(true)
-        } catch { setFailed(true); setOpening(false) }
+        } catch { setHeld(undefined); setFailed(true); setOpening(false) }
       }}>Open snap</Button>
       {failed && <p role="alert">Couldn’t save the opening. Please try again.</p>}
     </div>
@@ -164,7 +179,7 @@ function Viewer({ snap: s, room, engine, self, name, select, next }: {
     <div className="space-y-3 text-sm">
       {original && <p className="truncate">Reply to {name(original.from)} · {original.text}</p>}
       {s.mode === 'ten' && one && <p role="status">{remaining} seconds left</p>}
-      {direct ? <><Clip blob={direct.blob} /><p className="break-words">{direct.caption}</p></> : <Content snap={s} />}
+      {direct ? <><Clip blob={direct.blob} /><p className="break-words">{direct.caption}</p></> : <Content snap={shown} />}
       {challenge(s.mode) ? <>
         {s.mode === 'hunt' && <>
           {!mine && !winner && <Button onClick={() => select({ create: 'keep', replyTo: s.id })}>Submit a photo</Button>}
@@ -185,7 +200,7 @@ function Viewer({ snap: s, room, engine, self, name, select, next }: {
           <button className="font-semibold" onClick={() => select({ create: 'once', replyTo: s.id, recipient: s.to ? mine ? s.to : s.from : undefined })}>Photo reply</button>
         </div>
         {s.mode === 'story' && next && <Button onClick={() => select({ id: next.id })}>Next story</Button>}
-        {mine && <p>Opened by {s.opened.map(name).join(', ') || 'nobody yet'}</p>}
+        {mine && <p>Opened by {s.opened.map(name).join(', ') || 'nobody yet'}{s.to && ' · Only you can see this'}</p>}
       </>}
     </div>
   )

@@ -1,4 +1,5 @@
 import type { Identity } from '../crypto/identity'
+import type { InboxKey } from '../crypto/direct'
 import type { EventType, InnerEvent, SealedEvent } from '../protocol/schema'
 
 export interface Profile {
@@ -43,6 +44,24 @@ export interface RoomRecord {
   /** hint from the invite link, shown until the real title syncs */
   inviteTitle?: string
   inviterName?: string
+  /**
+   * Random per-room inbox keys for direct snaps, oldest first. Rotated daily
+   * and deleted after INBOX_KEEP_MS, which is what makes direct snaps forward secret.
+   */
+  inboxKeys?: InboxKey[]
+  /**
+   * Direct snaps known to be opened, learned privately: we opened it, or its
+   * recipient sent us (the sender) a private receipt. Dropped at the snap's expiry.
+   */
+  openedDirect?: OpenedDirect[]
+}
+
+export interface OpenedDirect {
+  /** snap event id */
+  id: string
+  /** who opened it */
+  by: string
+  exp?: number
 }
 
 /**
