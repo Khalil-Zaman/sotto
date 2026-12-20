@@ -23,7 +23,8 @@ export const cardGames = {
 export type CardKind = keyof typeof cardGames
 export const cardKinds = Object.keys(cardGames) as CardKind[]
 export const cardInvite = (kind: CardKind) => `🎲 ${cardGames[kind].name} · Join the table`
-const joinPrefix = '🎲 Joined the table · '
+const legacyJoin = '🎲 Joined the table'
+const joinPrefix = legacyJoin + ' · '
 export const joinText = (share: string) => joinPrefix + share
 
 // Fair dealing. Every seated player contributes an Ed25519 signature over the
@@ -70,6 +71,8 @@ export interface CardRound {
   players: string[]
   moves: string[]
   table?: Table
+  legacyDeal?: boolean
+  needsRejoin?: boolean
 }
 
 export const count = (s: Seat) => s.hand.length + s.up.length + s.down.length
@@ -205,7 +208,7 @@ function pickup(t: Table, seat: Seat) {
   advance(t)
 }
 
-export function applyPlay(t: Table, text: string): boolean {
+export function applyPlay(t: Table, text: string, legacyMoveId?: string): boolean {
   const p = options(t).find(o => playText(o) === text)
   if (!p) return false
   const seat = t.seats[t.current]!
@@ -223,7 +226,7 @@ export function applyPlay(t: Table, text: string): boolean {
   if (p.action === 'draw') {
     if (!t.stock.length) {
       t.stock = t.pile.splice(0, t.pile.length - 1)
-      shuffle(t.stock, t.seed + ':' + ++t.shuffles)
+      shuffle(t.stock, legacyMoveId ?? (t.seed + ':' + ++t.shuffles))
     }
     seat.hand.push(t.stock.pop()!)
     advance(t)
@@ -278,12 +281,13 @@ export function applyPlay(t: Table, text: string): boolean {
 // Record the exact signed join IDs seen by the dealer, plus the host's seed
 // share. A late arrival may sort before the deal but must never change an
 // existing player's hand.
-export const dealText = (joins: string[], share: string) =>
-  '🎲 Dealt cards for ' + (joins.length + 1) + ' · Seats ' + joins.join(' ') + ' · Seed ' + share
+const legacyDealText = (joins: string[]) =>
+  '🎲 Dealt cards for ' + (joins.length + 1) + ' · Seats ' + joins.join(' ')
+export const dealText = (joins: string[], share: string) => legacyDealText(joins) + ' · Seed ' + share
 
 export function displayMove(text: string) {
   if (text.startsWith('🎲 Dealt cards for ')) return text.split(' · Seats ')[0]!
-  if (text.startsWith(joinPrefix)) return joinPrefix.slice(0, -3)
+  if (text.startsWith(joinPrefix)) return legacyJoin
   return text
 }
 
@@ -292,11 +296,12 @@ export function displayMove(text: string) {
 export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' | 'replyTo'>[]) {
   const byMessage = new Map<string, CardRound>()
   const rounds = new Map<string, CardRound>()
-  const joins = new Map<string, { round: CardRound; pub: string; share: string }>()
+  const joins = new Map<string, { round: CardRound; pub: string; share?: string }>()
   for (const m of messages) {
     if (!m.text.startsWith('🎲 ')) continue
     if (!m.replyTo) {
-      const kind = cardKinds.find(k => cardInvite(k) === m.text)
+      const kind = m.text === '🎲 Shithead · Join the table' ? 'palace' :
+        cardKinds.find(k => cardInvite(k) === m.text)
       if (!kind) continue
       const round = { id: m.id, kind, players: [m.from], moves: [] }
       rounds.set(m.id, round)
@@ -305,6 +310,13 @@ export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' |
     }
     const r = byMessage.get(m.replyTo.id) ?? joins.get(m.replyTo.id)?.round
     if (!r) continue
+    // Old joins without a shuffle contribution never seat a player
+    // in a new lobby. Only a complete old deal can activate those joins.
+    if (!r.table && m.replyTo.id === r.id && m.text === legacyJoin) {
+      r.needsRejoin = true
+      joins.set(m.id, { round: r, pub: m.from })
+      continue
+    }
     if (!r.table && m.replyTo.id === r.id && m.text.startsWith(joinPrefix)) {
       const share = m.text.slice(joinPrefix.length)
       if (!validShare(m.from, r.id, share)) continue
@@ -315,22 +327,32 @@ export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' |
       if (m.from !== r.players[0] || m.text.length > 400) continue
       const [, seats, seed] = m.text.split(/ · (?:Seats|Seed) /)
       const ids = seats?.split(' ')
-      if (!ids || !seed || ids.length < 2 || ids.length > 4 || m.replyTo.id !== ids.at(-1) ||
-        dealText(ids, seed) !== m.text || !validShare(m.from, r.id, seed)) continue
+      if (!ids || ids.length < 2 || ids.length > 4 || m.replyTo.id !== ids.at(-1)) continue
+      const legacy = seed === undefined && legacyDealText(ids) === m.text
+      const shares: string[] = []
+      if (!legacy) {
+        if (!seed || dealText(ids, seed) !== m.text || !validShare(m.from, r.id, seed)) continue
+        shares.push(seed)
+      }
       const roster = [m.from]
-      const shares = [seed]
       for (const id of ids) {
         const join = joins.get(id)
         if (!join || join.round !== r || roster.includes(join.pub)) break
+        if (legacy !== (join.share === undefined)) break
         roster.push(join.pub)
-        shares.push(join.share)
+        if (join.share) shares.push(join.share)
       }
       if (roster.length !== ids.length + 1) continue
+      delete r.needsRejoin
       r.players = roster
       r.moves = ids
-      r.table = deal(r.kind, roster.length, deckSeed(r.id, shares))
+      if (legacy) {
+        r.legacyDeal = true
+        for (const id of ids) byMessage.set(id, r)
+      }
+      r.table = deal(r.kind, roster.length, legacy ? m.id : deckSeed(r.id, shares))
     } else {
-      if (m.replyTo.id !== r.moves.at(-1) || m.from !== r.players[r.table.current] || !applyPlay(r.table, m.text)) continue
+      if (m.replyTo.id !== r.moves.at(-1) || m.from !== r.players[r.table.current] || !applyPlay(r.table, m.text, r.legacyDeal ? m.id : undefined)) continue
     }
     r.moves.push(m.id)
     byMessage.set(m.id, r)

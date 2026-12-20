@@ -24,6 +24,8 @@ export function CardTable({ round: r, self, name, busy, send, seed }: {
   return (
     <>
       <p role="status" className="mb-2 text-center font-bold">{gameStatus(r, self, name)}</p>
+      {r.needsRejoin && <p className="mb-2 text-center text-xs">If you joined before updating Sotto, join again to contribute to the shuffle.</p>}
+      {r.legacyDeal && <p className="mb-2 text-center text-xs">Resumed with the original shuffle. New tables use player contributions.</p>}
       <div className="rounded-2xl bg-[#104c44] p-3 text-white shadow-inner">
         <div className="flex flex-wrap justify-center gap-x-4 gap-y-2">
           {r.players.map((pub, i) => {
@@ -91,7 +93,7 @@ export function CardTable({ round: r, self, name, busy, send, seed }: {
             <Button className="w-full" disabled={busy} onClick={() => send(joinText(seed(r.id)), r.id)}>Join table</Button>
           ) : <p className="text-center text-sm">{seat < 0 ? 'Table full · Watching' : 'Waiting for the host to deal'}</p>}
           <p className="mt-3 text-xs text-slate-600 dark:text-slate-300">
-            Play with friends you trust. Every player helps seed the shuffle, so nobody can rig the deal. Hands are hidden on screen, but anyone with the room history can reconstruct them.
+            Play with friends you trust. Every seated player contributes to the shuffle. Hands are hidden on screen, but anyone with the room history can reconstruct them.
           </p>
         </div>
       ) : !done && (

@@ -4,7 +4,7 @@ Three kinds of evidence, kept separate on purpose. Nothing here claims more than
 
 ## 1. Simulated (Vitest, Node, in-memory network)
 
-`npm test` runs 82 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
+`npm test` runs 107 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
 shuffle delivery order and block specific peer pairs.
 
 | Area | What's proven | File |
@@ -13,12 +13,12 @@ shuffle delivery order and block specific peer pairs.
 | Tampering | flipped ciphertext caught by the id check; recomputed id still caught by AES-GCM; envelope moved to another room rejected | `crypto/crypto.test.ts` |
 | Authentication | a member re-encrypting a signed payload under another member's name is rejected; hello proofs bound to the transport id | `crypto/crypto.test.ts`, `messaging/engine.test.ts` |
 | Direct snaps | format 3 opens for sender and recipient only; replay under another sender, recipient or room fails; fresh ephemeral key per payload; unreadable once inbox keys are deleted, even with the seed; legacy format 2 still readable | `crypto/crypto.test.ts` |
-| Snap lifecycle | private receipt hides the target from relays; sender learns of the opening; one-time media removed at both ends; room snaps removed only for the opener; daily inbox rotation and eight-day deletion; bounded receipt and snap shapes | `messaging/snaps.test.ts` |
+| Snap lifecycle | private receipt hides the target from relays; sender learns of the opening; one-time media removed at both ends; room snaps removed only for the opener; nine-day absence and retry, repeated announcements, legacy inbox lookup after upgrade, room-only Keep, daily inbox rotation and eight-day deletion; bounded receipt and snap shapes | `messaging/snaps.test.ts` |
 | Schema | strict validators: unknown fields and types, sizes, control characters, emoji, colours, frame shapes | `protocol/schema.test.ts` |
 | Sync algorithm | summaries with gaps, exact missing sets, tombstones counted as held | `messaging/sync.test.ts` |
 | Long history | 3,000 events sync despite a missing first sequence and capped summaries | `messaging/sync.test.ts` |
 | Recovery | Rejoin after deletion, stale counter recovery and failed transaction rollback | `messaging/engine.test.ts`, `storage/store.test.ts` |
-| Cards | 45 complete deals across 3–5 seats, legal plays, late joins, forged turns, seed shares and deal-ID independence, deterministic reshuffles, wild suits, burns, passes and blind flips | `messaging/cards.test.ts` |
+| Cards | 45 complete deals across 3–5 seats, legal plays, late joins, forged turns, seed shares and deal-ID independence, legacy table replay, mixed-format rejection, original and current reshuffles, wild suits, burns, passes and blind flips | `messaging/cards.test.ts` |
 | Room games | Legal turns, competing replies, draws, wins, gravity and full columns | `messaging/games.test.ts` |
 | Backoff | exponential growth, jitter, floor, reset | `messaging/sync.test.ts` |
 | Two peers | messages, profiles, acks; pending → sent → delivered → read only on evidence; read receipts can be turned off | `messaging/engine.test.ts` |
@@ -52,7 +52,7 @@ desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 36 
 | cards | three isolated profiles join, deal and play all three games, then verify the hand survives reload |
 | room games | two players, both boards, reload and rematch |
 | rejoin | delete, reload, rejoin and send while the other person is away |
-| snaps | view-once reload, ten-second timer, stories, reactions, recipient selection across three profiles |
+| snaps | view-once reload, ten-second timer, stories, reactions, recipient selection across three profiles and switching from room Keep to private 24 hours |
 | creative games | game discussion isolation, move history, drawing guesses alongside a board, caption voting, photo hunt entries and winner |
 | recording | synthetic microphone and camera, media preview and playback after posting |
 | single tab | a second tab is blocked and can take over |

@@ -57,7 +57,11 @@ are random, rotate daily, are deleted after eight days and aren't in identity ba
 or backup compromise can't open direct snaps whose inbox keys are already deleted, including copies
 kept by relays. Within the eight-day window, a compromised device can still open what it holds. Deletion
 from IndexedDB is best effort: the browser may leave old data on disk. Legacy format 2 snaps, from
-before this change, have no forward secrecy.
+before this change, have no forward secrecy. Reading these uses the original public inbox
+announcement. New direct snaps never fall back to legacy encryption. The sender requires enough
+estimated key lifetime to cover the viewing window plus clock skew. Device resets or clearing
+local history can still remove keys early. Old private Keep snaps cannot be recovered after
+the required rotating keys are deleted.
 
 **Openings.** Room snap openings are public to the room. Direct snap openings go in a receipt only the
 sender can decrypt. Other members learn that the recipient sent a private receipt, and when, but not

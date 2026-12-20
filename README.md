@@ -17,14 +17,18 @@ Use **Reply** on a chat message, then tap the camera to attach a photo reply.
 
 Choose the whole room or a particular device under **Audience**. A direct snap needs that person's
 updated device to have published its inbox key. The media and caption receive an extra, forward-secret
-layer of encryption: keys rotate daily and are deleted after a week, so a stolen device or backup can't
-open older private snaps. Other members can relay them and see who sent what kind of snap to whom,
+layer of encryption. The app rotates inbox keys daily and removes old keys after eight days.
+If the recipient has been away for about a week, Sotto may ask you to wait for a fresh inbox key.
+Keep the draft open, have them open Sotto, then retry after the devices sync. Closing the editor loses
+the unsent draft. Other members can relay them and see who sent what kind of snap to whom,
 and reactions. Only the sender learns when a private snap is opened. Check safety codes in room
 details before choosing a device.
 
 **View once** allows a single opening per recipient. **10 seconds** also closes the viewer after
 ten seconds. Both expire after 24 hours. **24 hours** allows repeat views until expiry. **Keep**
-follows normal room history retention. **Room story** shares a moment with the whole room for 24 hours.
+follows normal room history retention and is available only for the whole room. Selecting a private
+recipient changes Keep to 24 hours. Previously saved private snaps that use rotating keys can only
+be viewed while the relevant keys are still available. **Room story** shares a moment with the whole room for 24 hours.
 Opening a snap publishes an opening receipt even if chat read receipts are disabled. For a room
 snap the whole room sees it. For a private snap only the sender does.
 
@@ -56,8 +60,10 @@ chat and choose **Join table**. When everyone is seated, the host taps **Deal ca
 
 Open **House rules** at the table for the details. Other room members can watch.
 Hands are hidden in the interface. **Only play with people you trust.** Anyone with the room history
-can reconstruct the shuffle and see every hand. Every seated player helps seed the shuffle, so
-nobody can rig the deal. If a player leaves, their turn waits for them to return.
+can reconstruct the shuffle and see every hand. Every seated player contributes to new shuffles.
+Games dealt before the update resume with their original hands. Older Shithead tables appear as
+Palace. If you joined a table before updating and the host hasn't dealt yet, join again to contribute
+to the shuffle. If a player leaves, their turn waits for them to return.
 Start another table to play with a different group.
 
 For **two players**, choose **Noughts and Crosses** or **Four in a Row**. Make the first move.

@@ -77,14 +77,12 @@ export class Mailbox {
     const bootstrap = ['profile', 'inbox'].map(type => own.find(e => e.type === type))
     const pending = own.filter(e => !e.queuedUntil && (e.seq > room.mailbox!.after || bootstrap.includes(e)) &&
       (this.blossom || e.type !== 'snap') && Math.min(e.exp ?? Infinity, e.ts + week) > Date.now())
-    // Refresh long-lived identities when this device is active again.
-    // Otherwise a new recipient could get a direct snap without its sender's inbox key.
-    if (events.length && (pending.length || this.lastScan < 0)) {
-      for (const e of bootstrap) {
-        if (!e?.inner || e.ts + week > now) continue
-        this.cancel.signal.throwIfAborted()
-        await this.engine.publish(e.inner.type, e.inner.body)
-      }
+    // Only the engine can renew an inbox. Reposting an old public key with a
+    // fresh timestamp would make an expired key look usable to new members.
+    const profile = bootstrap.find(e => e?.type === 'profile')
+    if (profile && profile.ts + week <= now && (pending.length || this.lastScan < 0)) {
+      this.cancel.signal.throwIfAborted()
+      await this.engine.publishProfile()
     }
     let ok = true
     // Cleanup must run even if the relay is unavailable.

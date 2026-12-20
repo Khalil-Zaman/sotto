@@ -85,6 +85,18 @@ describe('fair dealing', () => {
     expect(replayCards([invite, join('b', '🎲 Joined the table')]).rounds.get('round')!.players).toEqual([pub('a')])
   })
 
+  it('reproduces a Crazy Eights reshuffle recorded with the old app', () => {
+    const t = deal('eights', 3, 'fixed')
+    t.stock = []
+    t.pile = [0, 1, 2, 3, 5]
+    t.suit = 0
+    t.seats[0]!.hand = [50]
+    expect(applyPlay(t, '🎲 Drew a card', 'old-draw')).toBe(true)
+    // Recorded from fd4b76d, which seeded the recycle with the draw message ID.
+    expect(t.stock).toEqual([0, 3, 2])
+    expect(t.seats[0]!.hand).toEqual([50, 1])
+  })
+
   it('reshuffles the discard pile the same way on every device', () => {
     const run = () => {
       const t = deal('eights', 3, 'fixed')
@@ -135,4 +147,37 @@ it('burns on tens and moves a failed blind flip into the hand with the pile', ()
   applyPlay(t, '🎲 Flipped card 1')
   expect(t.seats[1]!.hand).toEqual([1, 44])
   expect(t.pile).toEqual([])
+})
+
+describe.each(cardKinds)('pre-upgrade %s', kind => {
+  const invite = { id: 'round', from: pub('a'), text: kind === 'palace' ? '🎲 Shithead · Join the table' : cardInvite(kind) }
+  const join = (id: string) => ({ id, from: pub(id), text: '🎲 Joined the table', replyTo: { id: 'round' } })
+  const start = { id: 'deal', from: pub('a'), text: '🎲 Dealt cards for 3 · Seats b c', replyTo: { id: 'c' } }
+
+  it('rebuilds the original hands and continues after an existing move', () => {
+    const t = deal(kind, 3, start.id)
+    const players = ['a', 'b', 'c'].map(pub)
+    const log: Parameters<typeof replayCards>[0] = [invite, join('b'), join('c'), start]
+    for (let i = 0; i < 2; i++) {
+      const id = 'move-' + i
+      const text = playText(options(t)[0]!)
+      log.push({ id, from: players[t.current]!, text, replyTo: { id: log.at(-1)!.id } })
+      expect(applyPlay(t, text, id)).toBe(true)
+      const { rounds, byMessage } = replayCards(log)
+      const r = rounds.get(invite.id)!
+      expect(r.players).toEqual(players)
+      expect(r.table).toEqual(t)
+      expect(r.legacyDeal).toBe(true)
+      expect(byMessage.get('b')).toBe(r)
+      expect(r.moves.at(-1)).toBe(id)
+    }
+  })
+
+  it('never mixes old joins with signed deals or signed joins with old deals', () => {
+    const signed = { ...join('c'), text: joinText(share('c', invite.id)) }
+    const current = { ...start, text: dealText(['b', 'c'], share('a', invite.id)) }
+    for (const deal of [current, start]) {
+      expect(replayCards([invite, join('b'), signed, deal]).rounds.get(invite.id)?.table).toBeUndefined()
+    }
+  })
 })

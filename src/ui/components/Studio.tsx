@@ -19,7 +19,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
 }) {
   const [to, setTo] = useState(recipient ?? '')
   const entry = room.snaps.some(s => s.id === replyTo && s.mode === 'hunt')
-  const [mode, setMode] = useState(initial)
+  const [mode, setMode] = useState<Mode>(recipient && initial === 'keep' ? 'day' : initial)
   const [caption, setCaption] = useState(initial === 'hunt' ? dailyPrompt() : '')
   const [color, setColor] = useState(colors[0]!)
   const [stamp, setStamp] = useState('')
@@ -206,7 +206,10 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
         value={caption} maxLength={240} onChange={e => setCaption(e.target.value)} />
       {!game && !entry && <label className="flex items-center justify-between gap-2">Audience
         <select aria-label="Audience" className="max-w-[70%] rounded-xl border border-slate-400 p-2" value={to}
-          disabled={busy || !!recipient || mode === 'story'} onChange={e => setTo(e.target.value)}>
+          disabled={busy || !!recipient || mode === 'story'} onChange={e => {
+            setTo(e.target.value)
+            if (e.target.value && mode === 'keep') setMode('day')
+          }}>
           <option value="">Whole room</option>
           {room.members.filter(m => !m.isSelf).map(m => <option key={m.pub} value={m.pub}>{m.name} · {m.pub.slice(0, 6)}</option>)}
         </select>
@@ -214,10 +217,10 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
       {!game && !entry && <label className="flex items-center justify-between gap-2">Visibility
         <select aria-label="Visibility" className="rounded-xl border border-slate-400 p-2" value={mode}
           onChange={e => setMode(e.target.value as Mode)}>
-          {(['once','ten','day','keep','story'] as const).map(k => <option key={k} value={k} disabled={!!to && k === 'story'}>{modeName[k]}{k === 'story' ? ' · 24h' : ''}</option>)}
+          {(['once','ten','day','keep','story'] as const).map(k => <option key={k} value={k} disabled={!!to && (k === 'story' || k === 'keep')}>{modeName[k]}{k === 'story' ? ' · 24h' : ''}</option>)}
         </select>
       </label>}
-      <p className="text-xs text-slate-600 dark:text-slate-300">{to ? 'Only you and the selected device can open the media or see when it’s opened. Room members can see sender, recipient and reactions.' : 'Shared with this whole room.'} {limited(mode) && (to ? 'One opening, then it’s removed from both devices. ' : 'One opening per person. Opening shares their name. ') + 'Expires after 24 hours. '}Sotto can’t detect screenshots, and recipients can save copies.</p>
+      <p className="text-xs text-slate-600 dark:text-slate-300">{to ? 'Private snaps expire after 24 hours. Keep is available only for the whole room. Only you and the selected device can open the media or see when it’s opened. Room members can see sender, recipient and reactions.' : 'Shared with this whole room.'} {limited(mode) && (to ? 'One opening, then it’s removed from both devices. ' : 'One opening per person. Opening shares their name. ') + (to ? '' : 'Expires after 24 hours. ')}Sotto can’t detect screenshots, and recipients can save copies.</p>
       {error && <p role="alert" className="text-rose-600">{error}</p>}
       <Button className="w-full" disabled={busy || !ready || (initial === 'hunt' && !caption.trim())} onClick={() => void send()}>
         {progress !== null ? 'Sending ' + progress + '%' : game ? 'Start challenge' : mode === 'story' ? 'Add to story' : to ? 'Send to person' : 'Send to room'}

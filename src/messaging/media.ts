@@ -1,5 +1,5 @@
 import { fromB64u, toB64u } from '../crypto/encoding'
-import { LIMITS, type SnapBody, type ThreadBody, type BodyByType, type Mode } from '../protocol/schema'
+import { SNAP_LIFETIME_MS, LIMITS, type SnapBody, type ThreadBody, type BodyByType, type Mode } from '../protocol/schema'
 import type { OpenedDirect, StoredEvent } from '../storage/types'
 import type { RoomEngine } from './engine'
 
@@ -75,11 +75,12 @@ export const maxBytes = partBytes * LIMITS.parts
 export async function sendMedia(engine: RoomEngine, bytes: Uint8Array, body: Omit<SnapBody, 'parts'>,
   progress: (percent: number) => void = () => {}, now = Date.now()) {
   if (body.to) {
+    if (!limited(body.mode) && body.mode !== 'day') throw Error('Choose a private snap that expires within 24 hours.')
     bytes = await engine.sealDirect(body.to, body.caption, bytes)
     body = { ...body, caption: '', enc: 3 }
   }
   if (!bytes.length || bytes.length > maxBytes) throw new Error('Choose a smaller file (up to 1 MB).')
-  const exp = limited(body.mode) || body.mode === 'day' || body.mode === 'story' ? now + 86_400_000 : undefined
+  const exp = limited(body.mode) || body.mode === 'day' || body.mode === 'story' ? now + SNAP_LIFETIME_MS : undefined
   const parts: string[] = []
   for (let i = 0; i < bytes.length; i += partBytes) {
     const data = toB64u(bytes.subarray(i, i + partBytes))

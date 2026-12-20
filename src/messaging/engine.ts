@@ -20,6 +20,7 @@ import type { Identity } from '../crypto/identity'
 import { deriveRoomKeys, type RoomKeys } from '../crypto/room'
 import { openEvent, sealEvent, signHello, verifyHello } from '../crypto/seal'
 import {
+  SNAP_LIFETIME_MS,
   isSealedEvent,
   LIMITS,
   parseFrame,
@@ -376,11 +377,16 @@ export class RoomEngine {
 
   // ------------------------------------------------------------- outgoing
 
-  private async inboxFor(pub: string) {
-    const entries = (await this.events()).filter(e => e.type === 'inbox' && e.inner && e.from === pub)
+  private async inboxFor(pub: string, legacy = false) {
+    const entries = (await this.events()).filter(e => e.type === 'inbox' && e.inner && e.from === pub &&
+      (!legacy || !(e.inner.body as BodyByType['inbox']).fs))
     const latest = entries.sort((a, b) => b.seq - a.seq)[0]
     if (!latest) throw Error('Wait for this person to connect with an updated version of Sotto.')
-    return latest.inner!.body as BodyByType['inbox']
+    const body = latest.inner!.body as BodyByType['inbox']
+    // Re-announcing a public key does not extend the lifetime of its private half.
+    const published = entries.reduce((ts, e) =>
+      (e.inner!.body as BodyByType['inbox']).key === body.key ? Math.min(ts, e.ts) : ts, latest.ts)
+    return { ...body, published }
   }
 
   /** Every inbox key this device can still use in this room, newest last. */
@@ -409,6 +415,10 @@ export class RoomEngine {
   async sealDirect(to: string, caption: string, media: Uint8Array) {
     const inbox = await this.inboxFor(to)
     if (!inbox.fs) throw Error('Ask this person to update Sotto before sending them a private snap.')
+    // Reserve the entire viewing window plus clock skew before writing any media.
+    if (this.now() + SNAP_LIFETIME_MS + LIMITS.futureSkewMs >= inbox.published + INBOX_KEEP_MS) {
+      throw Error('This person needs to open Sotto to refresh their inbox. Keep this draft open and retry after syncing.')
+    }
     const mine = await this.rotateInbox()
     await this.ensureInboxPublished(mine)
     return encryptDirect(this.roomId, this.identity.publicKey, to, inbox.key, mine, caption, media)
@@ -419,7 +429,7 @@ export class RoomEngine {
     const keys = await this.ownInboxKeys()
     if (enc === 3) return decryptDirect(this.roomId, self, from, to, keys, cipher)
     const peer = from === self ? to : from
-    return decryptLegacy(this.roomId, self, from, to, keys, (await this.inboxFor(peer)).key, cipher)
+    return decryptLegacy(this.roomId, self, from, to, keys, (await this.inboxFor(peer, true)).key, cipher)
   }
 
   /**

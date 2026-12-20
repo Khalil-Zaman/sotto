@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { encryptLegacy, legacyInboxKey } from '../crypto/direct'
 import { concatBytes } from '../crypto/encoding'
 import { deriveRoomKeys, newRoomSecret } from '../crypto/room'
 import { MemoryHub } from '../network/memory'
@@ -16,7 +17,7 @@ async function room(names: string[]) {
   const clock = { now: Date.now() }
   const people = names.map(n => makeDevice(n))
   devices.push(...people)
-  for (const p of people) await bringOnline(p, hub, secret, { now: () => clock.now })
+  for (const p of people) await bringOnline(p, hub, secret, { now: () => clock.now, tickMs: 60_000 })
   const events = (d: Device) => d.store.roomEvents(roomId)
   const snaps = async (d: Device) => mediaView((await events(d)).filter(e => !e.gone), d.self.identity.publicKey,
     (await d.store.getRoom(roomId))!.openedDirect).snaps
@@ -24,7 +25,7 @@ async function room(names: string[]) {
     for (const p of people) if ((await events(p)).filter(e => e.type === 'inbox').length < people.length) return false
     return true
   })
-  return { people, events, snaps, clock, roomId }
+  return { people, events, snaps, clock, roomId, hub, secret }
 }
 
 const pub = (d: Device) => d.self.identity.publicKey
@@ -56,9 +57,63 @@ describe('direct snaps', () => {
     expect((await parts(c!)).some(e => !e.gone)).toBe(true)
   })
 
+  it('refuses stale inboxes before publishing any parts, then succeeds after a nine-day absence', async () => {
+    const { people: [a, b], events, clock, hub, secret, snaps } = await room(['A', 'B'])
+    const send = () => sendMedia(a!.engine!, media, {
+      mode: 'once', mime: 'image/jpeg', caption: 'still here', to: pub(b!),
+    }, undefined, clock.now)
+    await goOffline(b!)
+    clock.now += 9 * 86_400_000
+    await expect(send()).rejects.toThrow('refresh their inbox')
+    expect((await events(a!)).some(e => e.type === 'part' || e.type === 'snap')).toBe(false)
+    await bringOnline(b!, hub, secret, { now: () => clock.now })
+    await until(async () => (await events(a!)).some(e =>
+      e.type === 'inbox' && e.from === pub(b!) && e.ts === clock.now))
+    await send()
+    await until(async () => (await snaps(b!)).some(s => s.parts.length === s.data.length))
+    const [snap] = await snaps(b!)
+    const result = await b!.engine!.readDirect(pub(a!), pub(b!), concatBytes(...decodeMedia(snap!)), snap!.enc)
+    expect(result.caption).toBe('still here')
+  })
+
+  it('reserves a full day for opening even if the same inbox gets announced again', async () => {
+    const { people: [a, b], clock } = await room(['A', 'B'])
+    const key = b!.engine!.getRoom().inboxKeys!.at(-1)!.pub
+    clock.now += 7 * 86_400_000
+    const repeat = await b!.engine!.publish('inbox', { key, fs: true })
+    await until(() => a!.engine!.hasEvent(repeat.id))
+    await expect(a!.engine!.sealDirect(pub(b!), 'test', media)).rejects.toThrow('refresh their inbox')
+  })
+
+  it('reads both copies of a legacy snap after both members publish rotating keys', async () => {
+    const { people: [a, b], roomId } = await room(['A', 'B'])
+    const keys = await Promise.all([a!, b!].map(p => legacyInboxKey(p.self.identity, roomId)))
+    const blob = await encryptLegacy(roomId, pub(a!), pub(b!), keys[0]!, keys[1]!.pub, 'before upgrade', media)
+    for (const [i, d] of [a!, b!].entries()) {
+      const other = i ? a! : b!
+      const legacy = await d.engine!.publish('inbox', { key: keys[i]!.pub })
+      await until(() => other.engine!.hasEvent(legacy.id))
+      const current = d.engine!.getRoom().inboxKeys!.at(-1)!
+      const rotated = await d.engine!.publish('inbox', { key: current.pub, fs: true })
+      await until(() => other.engine!.hasEvent(rotated.id))
+    }
+    for (const d of [a!, b!]) {
+      const opened = await d.engine!.readDirect(pub(a!), pub(b!), blob)
+      expect(opened.caption).toBe('before upgrade')
+      expect(opened.bytes).toEqual(media)
+    }
+  })
+
+  it('allows Keep only for room media', async () => {
+    const { people: [a, b], clock } = await room(['A', 'B'])
+    const body = { mode: 'keep', mime: 'image/jpeg', caption: 'keep' } as const
+    await expect(sendMedia(a!.engine!, media, { ...body, to: pub(b!) }, undefined, clock.now)).rejects.toThrow('24 hours')
+    expect((await sendMedia(a!.engine!, media, body, undefined, clock.now)).exp).toBeUndefined()
+  })
+
   it('rotates inbox keys daily and forgets them after a week', async () => {
     const { people: [a, b], snaps, clock, roomId } = await room(['A', 'B'])
-    await sendMedia(a!.engine!, media, { mode: 'keep', mime: 'image/jpeg', caption: 'old', to: pub(b!) }, undefined, clock.now)
+    await sendMedia(a!.engine!, media, { mode: 'day', mime: 'image/jpeg', caption: 'old', to: pub(b!) }, undefined, clock.now)
     await until(async () => { const [x] = await snaps(b!); return !!x && x.data.length === x.parts.length })
     const [snap] = await snaps(b!)
     const blob = concatBytes(...decodeMedia(snap!))

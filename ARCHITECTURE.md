@@ -125,8 +125,16 @@ member who republishes someone else's ciphertext under their own name can't get 
 A sender only writes format 3 to a recipient whose latest inbox event has `fs: true`. It refuses
 older recipients and never falls back.
 
+Before publishing any parts, the sender checks the earliest known signed announcement of the
+recipient's current key. Its estimated remaining lifetime must exceed 24 hours plus one hour of
+clock skew. Only the engine rotates keys. The mailbox never republishes an expired inbox to
+refresh its timestamp. Private sends support once, ten and day. Older private Keep manifests
+remain readable while their keys exist.
+
 Format 2 (static keys derived from the device seed with `sotto/v2/inbox`) is still readable and
-never written. Snaps without `enc` use it.
+never written. Snaps without `enc` use it. For these, select the peer's latest legacy announcement
+without `fs` even if a newer rotating key is available. The legacy announcement must still be in
+the room history.
 
 ### Opening receipts and deletion
 
@@ -221,7 +229,12 @@ the invitation. The host's deal names two to four distinct join message IDs from
 and replies to the last. This freezes seats despite out-of-order joins. Missing joins delay replay
 until they arrive.
 
-Every seated player contributes a seed share: an Ed25519 signature over
+Replay recognizes the former Shithead invitation as Palace. For old games the host's exact
+legacy deal must reference distinct legacy joins from that invitation. The deal message ID seeds
+the initial deck and a draw message ID seeds each Crazy Eights recycle. Legacy joins alone never
+seat players for a new deal. Undealt tables require those players to rejoin with signed shares.
+
+For new deals, every seated player contributes a seed share: an Ed25519 signature over
 `sotto/v1/cards-seed\n<round id>`. Joins carry theirs (`🎲 Joined the table · <share>`) and the deal
 carries the host's (`… · Seed <share>`). Replay verifies each share against the sender's key and
 ignores joins or deals with a bad one. The deck seed is SHA-256 over

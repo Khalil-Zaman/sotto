@@ -9,6 +9,9 @@ import { Thread } from './Thread'
 import { Clip, dailyPrompt, modeName, Studio } from './Studio'
 import { formatListTime } from '../format'
 
+const visibility = (s: Snap) => s.to && s.mode === 'keep' && s.enc === 3
+  ? 'Private · available until keys expire' : modeName[s.mode]
+
 export type SnapPage = { list: true } | { create: Mode; replyTo?: string; recipient?: string } | { id: string }
 
 export function Snaps({ room, engine, page, select }: {
@@ -28,7 +31,7 @@ export function Snaps({ room, engine, page, select }: {
   const feed = live.filter(s => !challenge(s.mode) && s.mode !== 'story').reverse()
   const consumed = (s: Snap) => s.from !== self && limited(s.mode) && s.opened.includes(self)
   const title = 'create' in page ? challenge(page.create) ? modeName[page.create] : 'Create a snap' :
-    current ? name(current.from) + ' · ' + modeName[current.mode] : 'Room snaps'
+    current ? name(current.from) + ' · ' + visibility(current) : 'Room snaps'
   return (
     <Sheet open title={title} onClose={close}>
       <div className="text-slate-900 dark:text-white">
@@ -74,7 +77,7 @@ export function Snaps({ room, engine, page, select }: {
                 <span className="text-xl">{consumed(s) ? '✓' : mediaLabel(s) === 'Photo' ? '📷' : mediaLabel(s) === 'Video' ? '🎥' : '🎙️'}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{name(s.from)}{s.to && ` → ${name(s.to)}`} · {mediaLabel(s)}</span>
-                  <span className="text-sm">{consumed(s) ? 'Opened' : modeName[s.mode]}
+                  <span className="text-sm">{consumed(s) ? 'Opened' : visibility(s)}
                     {s.replyTo && ' · Reply'}{s.from === self && (s.queued ? ' · Queued' : !s.acked && ' · Waiting to send')}
                     {s.from === self && s.opened.length > 0 && ' · Opened by ' + s.opened.map(name).join(', ')}
                   </span>
@@ -155,7 +158,7 @@ function Viewer({ snap: s, room, engine, self, name, select, next }: {
   if (mine && limited(s.mode) && s.opened.length && shown.data.length < shown.parts.length)
     return <p>Opened by {s.opened.map(name).join(', ')}. The media has been removed.</p>
   if (shown.data.length < shown.parts.length) return <p>Waiting for media… {shown.data.length}/{shown.parts.length}</p>
-  if (s.to && !direct) return unavailable ? <p role="alert">Couldn’t open this private snap. Wait for both devices to sync and try again.</p> : <p>Preparing snap…</p>
+  if (s.to && !direct) return unavailable ? <p role="alert">Couldn’t open this private snap. Try syncing both devices. If the key has expired, ask for a new snap.</p> : <p>Preparing snap…</p>
   if (!visible) {
     return <div className="space-y-4">
       <p>{s.to ? 'Only ' + name(s.from) + ' learns that you opened it.' : 'Opening shares your name with the room.'}

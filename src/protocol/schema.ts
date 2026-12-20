@@ -14,6 +14,7 @@
 import { isB64u } from '../crypto/encoding'
 
 export const PROTOCOL_VERSION = 2 as const
+export const SNAP_LIFETIME_MS = 86_400_000
 
 export const LIMITS = {
   /** Max characters of chat text. */
@@ -270,7 +271,7 @@ export function isInnerEvent(v: unknown): v is InnerEvent {
   if (!validBody(v.type as EventType, v.body)) return false
   if (v.type === 'snap' && (v.body as SnapBody).to === v.from) return false
   if (v.type === 'snap' && ['once', 'ten', 'story', 'day'].includes((v.body as SnapBody).mode)) {
-    return isInt(v.exp, v.ts + 1, v.ts + 86_400_000)
+    return isInt(v.exp, v.ts + 1, v.ts + SNAP_LIFETIME_MS)
   }
   return true
 }
