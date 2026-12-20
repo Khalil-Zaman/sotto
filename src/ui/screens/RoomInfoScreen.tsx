@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { destinations, provider } from '../../app/mailConfig'
 import { safetyCode } from '../../crypto/identity'
 import { LIMITS } from '../../protocol/schema'
 import { useController, useSnapshot } from '../context'
@@ -11,6 +12,8 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
   const snap = useSnapshot()
   const controller = useController()
   const room = snap.rooms.find((r) => r.id === roomId)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
   const [codes, setCodes] = useState<Record<string, string>>({})
   const [title, setTitle] = useState('')
   const [editing, setEditing] = useState(false)
@@ -33,6 +36,7 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
     return null
   }
   const engine = controller.engine(roomId)
+  const status = controller.mailboxStatus(roomId)
 
   return (
     <div className="h-app flex flex-col bg-slate-50 dark:bg-ink-900">
@@ -44,6 +48,23 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
       </TopBar>
       <main className="pl-safe pr-safe pb-safe flex-1 overflow-y-auto">
         <div className="mx-auto max-w-xl px-4 py-5">
+          {provider && <Section title="Offline delivery">
+            <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
+              <p>Each person enables this on their device. Queue your profile, inbox public key and new room activity
+                {import.meta.env.VITE_BLOSSOM_ORIGIN ? ' including media' : ' excluding media'} for up to 7 days.
+                Keep Sotto open until you see Queued.</p>
+              <p>Providers see IP addresses, sizes and timing. They may drop or retain encrypted copies.
+                Turning this off stops transfers and future cleanup requests.</p>
+              <p className="break-all text-xs">{destinations}</p>
+              {status && <p role="status" className="font-medium">{status}</p>}
+              {failed && <p role="alert">Couldn’t save this setting.</p>}
+              <Button disabled={saving} variant={status ? 'secondary' : 'primary'} onClick={() => {
+                setSaving(true)
+                setFailed(false)
+                void controller.toggleMailbox(roomId).catch(() => setFailed(true)).finally(() => setSaving(false))
+              }}>{status ? 'Disable offline delivery' : 'Enable offline delivery'}</Button>
+            </div>
+          </Section>}
           <Section title="Name">
             {editing ? (
               <form

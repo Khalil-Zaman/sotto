@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { parseInviteHash } from '../app/invite'
 import { applyUpdate, onUpdateReady } from '../pwa/register'
 import { useController, useSnapshot } from './context'
 import { navigate, useRoute } from './router'
 import { Button, Spinner } from './components/common'
-import { ChatScreen } from './screens/ChatScreen'
+
 import { HomeScreen } from './screens/HomeScreen'
-import { RoomInfoScreen } from './screens/RoomInfoScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
+
+const RoomInfoScreen = lazy(() => import('./screens/RoomInfoScreen').then(m => ({ default: m.RoomInfoScreen })))
+const ChatScreen = lazy(() => import('./screens/ChatScreen').then(m => ({ default: m.ChatScreen })))
 
 export function App() {
   const snap = useSnapshot()
@@ -84,7 +86,7 @@ export function App() {
           </aside>
         )}
         <div className="min-w-0 flex-1">
-          {screen}
+          <Suspense fallback={<Centered><Spinner /></Centered>}>{screen}</Suspense>
         </div>
       </div>
       <UpdateToast />

@@ -3,20 +3,11 @@ import {
   burnOnPickup, cardGames, count, dealText, face, joinText, options, playText, rank, source, suits,
   type CardRound, type Table,
 } from '../../messaging/cards'
+import { gameStatus } from '../../messaging/games'
 import { Button } from './common'
 
 type Name = (pub: string) => string
 
-export function tableStatus(r: CardRound, self: string, name: Name) {
-  const t = r.table
-  if (!t) return r.players.length + ' of 5 seats · ' + (r.players.length < 3 ? 'Need ' + (3 - r.players.length) + ' more' : 'Ready to deal')
-  if (t.winners.length) {
-    const names = t.winners.map(i => name(r.players[i]!)).join(' & ')
-    return names + (t.winners.length > 1 ? ' tied' : ' won!')
-  }
-  const next = r.players[t.current]!
-  return next === self ? 'Your turn' : 'Waiting for ' + name(next)
-}
 
 export function CardTable({ round: r, self, name, busy, send }: {
   round: CardRound
@@ -31,7 +22,7 @@ export function CardTable({ round: r, self, name, busy, send }: {
   const done = !!t?.winners.length
   return (
     <>
-      <p role="status" className="mb-2 text-center font-bold">{tableStatus(r, self, name)}</p>
+      <p role="status" className="mb-2 text-center font-bold">{gameStatus(r, self, name)}</p>
       <div className="rounded-2xl bg-[#104c44] p-3 text-white shadow-inner">
         <div className="flex flex-wrap justify-center gap-x-4 gap-y-2">
           {r.players.map((pub, i) => {

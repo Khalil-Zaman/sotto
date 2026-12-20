@@ -3,10 +3,12 @@
  * reactions, profiles and titles are all derived here at read time, events can
  * arrive in any order and the result is the same.
  */
+import { mediaView, mediaLabel } from './media'
+import { roomGames } from './games'
 import type { BodyByType } from '../protocol/schema'
 import type { RoomRecord, StoredEvent } from '../storage/types'
 
-export type DeliveryState = 'pending' | 'sent' | 'delivered' | 'read'
+export type DeliveryState = 'pending' | 'queued' | 'sent' | 'delivered' | 'read'
 
 export interface MemberView {
   pub: string
@@ -37,17 +39,19 @@ export interface MessageView {
   reactions: ReactionView[]
   /** own messages only */
   state?: DeliveryState
+  queued?: boolean
   deliveredTo: string[]
   readBy: string[]
 }
 
-export interface RoomView {
+export interface RoomView extends ReturnType<typeof mediaView>, ReturnType<typeof roomGames> {
   id: string
   title: string
   /** title came from a 'room' event rather than being inferred */
   hasExplicitTitle: boolean
   members: MemberView[]
   messages: MessageView[]
+  gameLog: Map<string, MessageView[]>
   unread: number
   last?: MessageView
 }
@@ -170,11 +174,39 @@ export function buildRoomView(
         ? { id: body.replyTo, from: quoted.from, text: (quoted.inner!.body as BodyByType['chat']).text }
         : { id: body.replyTo }
     }
-    if (mine) view.state = deliveryState(e, others, deliveredTo, readBy)
+    if (mine) {
+      view.state = deliveryState(e, others, deliveredTo, readBy)
+      if ((e.queuedUntil ?? 0) > Date.now()) view.queued = true
+    }
     return view
   })
 
-  const unread = chats.filter((e) => e.from !== selfPub && e.receivedAt > room.lastReadAt).length
+  const games = roomGames(messages)
+  const media = mediaView(live, selfPub)
+  for (const snap of media.snaps) {
+    snap.reactions = [...(reactionsByTarget.get(snap.id) ?? [])].map(([emoji, by]) => ({
+      emoji, count: by.length, mine: by.includes(selfPub),
+    }))
+  }
+  const gameLog = new Map<string, MessageView[]>()
+  const timeline = messages.filter(m => {
+    const game = games.byMessage.get(m.id)
+    if (!game || game.id === m.id) return true
+    const log = gameLog.get(game.id) ?? []
+    log.push(m)
+    gameLog.set(game.id, log)
+    return false
+  })
+  for (const notes of media.notes.values()) {
+    for (const note of notes) {
+      const votes = reactionsByTarget.get(note.id)?.get('👍') ?? []
+      note.votes = votes.filter(v => v !== note.from)
+    }
+  }
+  const timelineIds = new Set(timeline.map(m => m.id))
+  for (const s of media.snaps) timelineIds.add(s.id)
+  const unread = live.filter(e => e.from !== selfPub && e.receivedAt > room.lastReadAt &&
+    timelineIds.has(e.id)).length
 
   const titleBody = titleEvent?.inner?.body as BodyByType['room'] | undefined
   const explicit = titleBody?.title.trim()
@@ -184,9 +216,14 @@ export function buildRoomView(
     room.inviteTitle ||
     (otherNames.length ? otherNames.join(', ') : room.inviterName ? `Chat with ${room.inviterName}` : 'New room')
 
-  const view: RoomView = { id: room.id, title, hasExplicitTitle: Boolean(explicit), members, messages, unread }
-  const last = messages[messages.length - 1]
+  const view: RoomView = { id: room.id, title, hasExplicitTitle: Boolean(explicit), members, messages: timeline, gameLog, unread, ...games, ...media }
+  const last = timeline.at(-1)
   if (last) view.last = last
+  const snap = media.snaps.at(-1)
+  if (snap && (!last || snap.ts > last.ts)) {
+    view.last = { id: snap.id, ts: snap.ts, text: mediaLabel(snap), from: snap.from, mine: snap.from === selfPub,
+      reactions: [], readBy: [], deliveredTo: [], lamport: 0 }
+  }
   return view
 }
 
@@ -196,7 +233,7 @@ export function buildRoomView(
  * from every other known member.
  */
 export function deliveryState(
-  e: Pick<StoredEvent, 'acked'>,
+  e: Pick<StoredEvent, 'acked' | 'queuedUntil'>,
   others: string[],
   deliveredTo: string[],
   readBy: string[]
@@ -204,5 +241,5 @@ export function deliveryState(
   if (others.length > 0 && others.every((p) => readBy.includes(p))) return 'read'
   if (others.length > 0 && others.every((p) => deliveredTo.includes(p))) return 'delivered'
   if (e.acked || deliveredTo.length > 0) return 'sent'
-  return 'pending'
+  return (e.queuedUntil ?? 0) > Date.now() ? 'queued' : 'pending'
 }

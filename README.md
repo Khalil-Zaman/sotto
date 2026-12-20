@@ -3,12 +3,42 @@
 *From* sotto voce, *Italian for "in a low voice": words meant only for the people beside you.*
 
 **Instant private rooms for small groups.** Share a link for a weekend trip, an event, a meetup or a
-quick collaboration. Chat and play without exchanging phone numbers or email addresses. No account needed.
+quick collaboration. Chat, share snaps and play without exchanging phone numbers or email addresses. No account needed.
 
 For a short-lived conversation, delete your local copy when you're done. Rooms don't expire automatically.
 Other members keep their copies, and anyone with the link can join and sync the available history.
 
+### Share a snap
+
+Tap the camera beside the message box or open **Snaps**. Take or choose a photo, draw on it,
+add stickers and a caption, record a voice note (30 seconds) or capture a short video (10 seconds).
+The media limit is about 1 MB. Camera capture and supported audio/video formats depend on the device.
+Use **Reply** on a chat message, then tap the camera to attach a photo reply.
+
+Choose the whole room or a particular device under **Audience**. A direct snap needs that person's
+updated device to have published its inbox key. The media and caption receive an extra layer of
+encryption. Other members can relay them and see metadata, including who sent what kind of snap to
+whom, when it was opened and reactions. Check safety codes in room details before choosing a device.
+
+**View once** allows a single opening per recipient. **10 seconds** also closes the viewer after
+ten seconds. Both expire after 24 hours. **24 hours** allows repeat views until expiry. **Keep**
+follows normal room history retention. **Room story** shares a moment with the whole room for 24 hours.
+Opening a snap publishes an opening receipt even if chat read receipts are disabled.
+
+These are best-effort limits. Copies can remain on devices until they run cleanup. A recipient
+can capture the screen or keep the data. The sender can preview their own snaps. Keep sensitive
+material out of experimental rooms.
+
 ### Play together
+
+Each board and card game leaves one invitation in **Chat**. Tap it to jump back in. **Games**
+shows your turns, concurrent rounds and completed games. Post to the game discussion without
+interrupting the room conversation. Game threads are visible to all room members. There's no turn timer.
+A friend's absence pauses only games waiting on them.
+
+**Draw & Guess**, **Caption This** and **Photo Hunt** are open to the whole room. Post a sketch,
+a photo to caption or a prompt for others to photograph. In Caption This, vote for the entries
+you like. The host picks the winning entry.
 
 Open **Games** in a room. For **3–5 players**, start a card table. Friends tap the invitation in
 chat and choose **Join table**. When everyone is seated, the host taps **Deal cards**.
@@ -40,7 +70,7 @@ project-owned backend infrastructure and zero recurring cost:
 - **End-to-end encrypted and signed.** AES-256-GCM per room, Ed25519 signatures per sender.
 - **Store-and-forward.** If Alice sends while Bob is offline, Charlie's device keeps the encrypted
   message and hands it to Bob later, even after Alice has gone.
-- **Local-first.** History lives in each browser's IndexedDB. Nothing is kept in the cloud.
+- **Local-first.** History lives in IndexedDB. Offline delivery optionally stores encrypted copies with external providers.
 - **Installable PWA** with an offline app shell, light and dark themes, phone and desktop layouts.
 
 > **Status: experimental.** Not independently security reviewed. Don't rely on it where your safety
@@ -57,16 +87,48 @@ Creating a chat generates a random 32-byte secret, which goes in the invite link
 each device derives the room ID, the message encryption key and a separate password for signalling.
 To find each other, devices post encrypted connection offers through public
 [Nostr](https://nostr.com) relays via [Trystero](https://github.com/dmotz/trystero). The relays can't
-read the offers and never see a message. Once connected, devices talk directly and swap summaries of
+read the offers. Once connected, devices talk directly and swap summaries of
 which messages each holds, so anything missing flows across. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## The one big limitation
+## Receive messages after the sender leaves
 
-**A message only moves when two devices that need to exchange it are online at the same time.** Phones
-close background connections within seconds, so in practice that means the app is open on both. If
-everyone who has a message is offline, it waits, and the app shows it as waiting rather than delivered.
-There are no push notifications in v0. The architecture leaves room for optional community mailboxes
-later (see [ROADMAP.md](ROADMAP.md)).
+Direct delivery works by default. Two devices must overlap for WebRTC to transfer data, though another
+member with a copy can fill in for the sender. With optional offline delivery, each person opens
+**Chat details → Enable offline delivery** on their device. Both need the same providers. The sender
+can close Sotto once the message or snap says **Queued**. This means the relay accepted it.
+**Delivered** still requires signed receipts. Open Sotto to collect messages. There is no background
+listener or push notification.
+
+Enabling includes your current profile and inbox public key plus new messages, receipts, moves,
+reactions and, when configured, media. Older conversations and previously pending messages stay
+on the direct path. A photo uses its own upload, so wait for its status in **Snaps**.
+Sotto accepts queued copies for up to seven days or until the item's earlier expiry.
+Relays can discard data early or retain it longer. Anyone with the invite can retrieve room content.
+View-once limits depend on cooperating clients.
+
+### Configure a deployment
+
+Use `npm run dev:local` for a loopback demo with volatile storage. In production set these build
+variables in `.env.local` or as GitHub Actions repository variables for the Pages workflow.
+
+```dotenv
+VITE_MAILBOX_RELAY=wss://relay.example.org
+VITE_BLOSSOM_ORIGIN=https://media.example.org
+```
+
+Replace the example origins with providers you operate or trust. Use origins without a path or
+trailing slash. Leaving the relay unset hides the option. Omitting Blossom keeps media direct.
+Changing either provider requires a fresh opt-in. No Sotto account or Cloudflare storage is required.
+
+- The Nostr relay must accept regular kind 4578 events, filter by `#t`, retain history and return
+  NIP-01 OK and EOSE responses. Check rate limits, retention and provider terms. The client requests
+  up to 500 recent packets per poll. Busy rooms may need direct sync to fill older gaps.
+- Blossom must allow browser CORS from your site, signed PUT to /&lt;hash&gt; or /upload, public
+  GET and signed DELETE by hash, Authorization and Content-Type headers, encrypted binary files
+  up to 2.4 MB, and no redirects. Check storage costs and deletion policy.
+- Vite adds the exact configured origins to the built CSP. If serving a second CSP via
+  `public/_headers`, `vercel.json` or a proxy, also add the specific media origin to its
+  `connect-src` and ensure the relay is allowed. Avoid wildcard HTTPS access.
 
 ## Run it locally
 
@@ -120,7 +182,7 @@ needed (routing uses the URL fragment).
 - **GitHub Pages:** Settings → Pages → Source: GitHub Actions. Every push to `main` then deploys
   (or run "Deploy to GitHub Pages" from the Actions tab).
 
-Optional build settings (custom relays, STUN, TURN, base path) are in [.env.example](.env.example).
+Optional build settings (mailbox, Blossom, custom relays, STUN, TURN, base path) are in [.env.example](.env.example).
 
 ## Operating costs
 

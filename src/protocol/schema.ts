@@ -1,5 +1,5 @@
 /**
- * Wire and storage schema, version 1.
+ * Wire and storage schema, versions 1 and 2.
  *
  * Two layers:
  *  - SealedEvent: what peers store and forward. Only {v, id, r, n, c} are
@@ -13,11 +13,13 @@
  */
 import { isB64u } from '../crypto/encoding'
 
-export const PROTOCOL_VERSION = 1 as const
+export const PROTOCOL_VERSION = 2 as const
 
 export const LIMITS = {
   /** Max characters of chat text. */
   textChars: 4000,
+  partChars: 15000,
+  parts: 96,
   displayNameChars: 40,
   roomTitleChars: 60,
   emojiChars: 16,
@@ -39,7 +41,25 @@ export const LIMITS = {
   futureSkewMs: 60 * 60 * 1000,
 } as const
 
-export type EventType = 'chat' | 'reaction' | 'receipt' | 'profile' | 'room'
+export type EventType = 'chat' | 'reaction' | 'receipt' | 'profile' | 'room' | 'part' | 'snap' | 'opened' | 'thread' | 'inbox'
+
+export const formats = ['image/jpeg', 'audio/webm', 'audio/mp4', 'audio/ogg', 'video/webm', 'video/mp4'] as const
+export const modes = ['once', 'ten', 'day', 'keep', 'story', 'draw', 'caption', 'hunt'] as const
+export type Mode = typeof modes[number]
+export type Format = typeof formats[number]
+export interface SnapBody {
+  to?: string
+  parts: string[]
+  mode: Mode
+  mime: Format
+  caption: string
+  replyTo?: string
+}
+export interface ThreadBody { root: string; text: string; award?: string }
+
+export function versionFor(type: EventType) {
+  return type === 'inbox' || type === 'part' || type === 'snap' || type === 'opened' || type === 'thread' ? PROTOCOL_VERSION : 1
+}
 
 export interface ChatBody {
   text: string
@@ -67,6 +87,11 @@ export interface RoomBody {
 }
 
 export interface BodyByType {
+  inbox: { key: string }
+  snap: SnapBody
+  part: { data: string }
+  opened: { target: string }
+  thread: ThreadBody
   chat: ChatBody
   reaction: ReactionBody
   receipt: ReceiptBody
@@ -75,7 +100,7 @@ export interface BodyByType {
 }
 
 export interface InnerEvent<T extends EventType = EventType> {
-  v: typeof PROTOCOL_VERSION
+  v: 1 | typeof PROTOCOL_VERSION
   type: T
   /** room id this event belongs to (also bound as AES-GCM associated data) */
   room: string
@@ -98,7 +123,7 @@ export interface SignedInner {
 }
 
 export interface SealedEvent {
-  v: typeof PROTOCOL_VERSION
+  v: 1 | typeof PROTOCOL_VERSION
   /** base64url(SHA-256(nonce || ciphertext))[0..16 bytes] */
   id: string
   /** room id */
@@ -117,6 +142,8 @@ export interface SenderCursor {
 export type Summary = Record<string, SenderCursor>
 
 export type Frame =
+  /** Optional capability. A legacy peer ignores this frame. */
+  | { t: 'caps'; v: 2 }
   /** Presence: proves which identity is behind a transport peer id. */
   | { t: 'hello'; from: string; ts: number; sig: string }
   /** "Here is what I have; send me what I'm missing." */
@@ -162,6 +189,25 @@ const cleanText = (v: string) => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f
 function validBody(type: EventType, body: unknown): boolean {
   if (!isObj(body)) return false
   switch (type) {
+    case 'inbox':
+      return hasOnlyKeys(body, ['key']) && isPub(body.key)
+    case 'part':
+      return hasOnlyKeys(body, ['data']) && isStr(body.data, LIMITS.partChars, 2) &&
+        body.data.length % 4 !== 1 && isB64u(body.data)
+    case 'thread':
+      return hasOnlyKeys(body, ['root', 'text', 'award']) && isEventId(body.root) &&
+        isStr(body.text, 500, 1) && !!body.text.trim() && cleanText(body.text) &&
+        (body.award === undefined || isEventId(body.award))
+    case 'opened':
+      return hasOnlyKeys(body, ['target']) && isEventId(body.target)
+    case 'snap':
+      return hasOnlyKeys(body, ['parts', 'mime', 'mode', 'caption', 'replyTo', 'to']) &&
+        isIdList(body.parts) && body.parts.length > 0 && body.parts.length <= LIMITS.parts &&
+        new Set(body.parts).size === body.parts.length && formats.some(x => x === body.mime) &&
+        modes.some(x => x === body.mode) && isStr(body.caption, 240) && cleanText(body.caption) &&
+        (body.to === undefined || (isPub(body.to) && body.caption === '' && ['once','ten','day','keep'].includes(String(body.mode)))) &&
+        (!['draw', 'caption', 'hunt'].includes(String(body.mode)) || body.mime === 'image/jpeg') &&
+        (body.replyTo === undefined || isEventId(body.replyTo))
     case 'chat':
       return (
         hasOnlyKeys(body, ['text', 'replyTo']) &&
@@ -202,17 +248,23 @@ function validBody(type: EventType, body: unknown): boolean {
   }
 }
 
-const EVENT_TYPES: readonly EventType[] = ['chat', 'reaction', 'receipt', 'profile', 'room']
+const EVENT_TYPES: readonly EventType[] = ['chat', 'reaction', 'receipt', 'profile', 'room', 'part', 'snap', 'opened', 'thread', 'inbox']
 
 export function isInnerEvent(v: unknown): v is InnerEvent {
   if (!isObj(v)) return false
   if (!hasOnlyKeys(v, ['v', 'type', 'room', 'from', 'seq', 'lamport', 'ts', 'exp', 'body'])) return false
-  if (v.v !== PROTOCOL_VERSION) return false
+
   if (typeof v.type !== 'string' || !EVENT_TYPES.includes(v.type as EventType)) return false
+  if (v.v !== versionFor(v.type as EventType)) return false
   if (!isRoomId(v.room) || !isPub(v.from)) return false
   if (!isInt(v.seq, 1) || !isInt(v.lamport, 1) || !isInt(v.ts, 0)) return false
   if (v.exp !== undefined && !isInt(v.exp, 0)) return false
-  return validBody(v.type as EventType, v.body)
+  if (!validBody(v.type as EventType, v.body)) return false
+  if (v.type === 'snap' && (v.body as SnapBody).to === v.from) return false
+  if (v.type === 'snap' && ['once', 'ten', 'story', 'day'].includes((v.body as SnapBody).mode)) {
+    return isInt(v.exp, v.ts + 1, v.ts + 86_400_000)
+  }
+  return true
 }
 
 export function isSignedInner(v: unknown): v is SignedInner {
@@ -223,7 +275,7 @@ export function isSealedEvent(v: unknown): v is SealedEvent {
   return (
     isObj(v) &&
     hasOnlyKeys(v, ['v', 'id', 'r', 'n', 'c']) &&
-    v.v === PROTOCOL_VERSION &&
+    (v.v === 1 || v.v === PROTOCOL_VERSION) &&
     isEventId(v.id) &&
     isRoomId(v.r) &&
     isB64u(v.n, 12) &&
@@ -250,6 +302,8 @@ function isSummary(v: unknown): v is Summary {
 export function parseFrame(v: unknown): Frame | null {
   if (!isObj(v) || typeof v.t !== 'string') return null
   switch (v.t) {
+    case 'caps':
+      return hasOnlyKeys(v, ['t', 'v']) && v.v === 2 ? { t: 'caps', v: 2 } : null
     case 'hello':
       return hasOnlyKeys(v, ['t', 'from', 'ts', 'sig']) && isPub(v.from) && isInt(v.ts) && isSig(v.sig)
         ? (v as Frame)
@@ -273,4 +327,58 @@ export function parseFrame(v: unknown): Frame | null {
     default:
       return null
   }
+}
+
+// Optional store-and-forward adapter. No changes to WebRTC frames or signed events.
+export const maxBlobBytes = 2_400_000
+export interface MailPacket {
+  v: 1
+  until: number
+  event: SealedEvent
+  file?: { hash: string; key: string; size: number }
+}
+const hex = (x: unknown, length: number): x is string =>
+  typeof x === 'string' && x.length === length && /^[0-9a-f]+$/.test(x)
+
+export function isMailPacket(x: unknown): x is MailPacket {
+  if (!isObj(x) || !hasOnlyKeys(x, ['v', 'until', 'event', 'file']) || x.v !== 1 || !isInt(x.until, 1) || !isSealedEvent(x.event)) return false
+  const f = x.file
+  return f === undefined || (isObj(f) && hasOnlyKeys(f, ['key', 'size', 'hash']) && hex(f.hash, 64) && isB64u(f.key, 32) && isInt(f.size, 29, maxBlobBytes))
+}
+
+export function isBundle(x: unknown, ids: string[], room: string): x is SealedEvent[] {
+  return Array.isArray(x) && x.length === ids.length && x.length <= LIMITS.parts &&
+    x.every((e, i) => isSealedEvent(e) && e.r === room && e.id === ids[i])
+}
+
+export interface RelayEvent {
+  kind: number
+  created_at: number
+  pubkey: string
+  tags: string[][]
+  content: string
+  id: string
+  sig: string
+}
+export function isRelayEvent(x: unknown): x is RelayEvent {
+  return isObj(x) && hex(x.id, 64) && hex(x.pubkey, 64) && hex(x.sig, 128) &&
+    isInt(x.created_at) && isInt(x.kind, 0, 65535) && isStr(x.content, 36000, 38) && isB64u(x.content) &&
+    Array.isArray(x.tags) && x.tags.length === 2 &&
+    x.tags.every(t => Array.isArray(t) && t.length === 2 && t.every(s => isStr(s, 80)))
+}
+
+export function relayResponse(raw: unknown) {
+  if (!isStr(raw, 40000)) return
+  let msg: unknown
+  try { msg = JSON.parse(raw) } catch { return }
+  if (!Array.isArray(msg)) return
+  if (msg[0] === 'OK' && hex(msg[1], 64) && typeof msg[2] === 'boolean')
+    return { type: 'ok', id: msg[1], accepted: msg[2] } as const
+  if (msg[1] !== 'mail') return
+  if (msg[0] === 'EOSE') return { type: 'end' } as const
+  if (msg[0] === 'EVENT' && isRelayEvent(msg[2])) return { type: 'event', event: msg[2] } as const
+}
+
+export function matchesUpload(x: unknown, hash: string, size: number) {
+  return isObj(x) && x.sha256 === hash && x.size === size
 }

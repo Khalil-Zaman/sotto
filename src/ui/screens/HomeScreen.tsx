@@ -115,7 +115,7 @@ function ConversationRow({ room, pending }: { room: RoomView; pending: number })
                 {room.unread > 99 ? '99+' : room.unread}
               </span>
             )}
-            {pending > 0 && room.unread === 0 && <span className="sr-only">{pending} waiting to send</span>}
+            {pending > 0 && room.unread === 0 && <span className="sr-only">{pending} awaiting peer confirmation</span>}
           </span>
         </span>
       </button>
@@ -131,8 +131,8 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
       </div>
       <h2 className="mb-2 text-2xl font-bold text-slate-900 dark:text-white">Instant private rooms for small groups</h2>
       <p className="mb-8 text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
-        Plan a trip, meet up after an event or work on a project. Share one link to chat and play
-        together. No account, phone number or email needed.
+        Share one link to chat, swap snaps and play together. Plan a trip or keep game night going
+        between meetups. No account, phone number or email needed.
       </p>
       <Button onClick={onCreate} className="w-full">
         <PlusIcon size={20} /> Start a room

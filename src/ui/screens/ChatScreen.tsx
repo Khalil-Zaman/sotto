@@ -1,7 +1,7 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { lazy, Suspense } from 'react'
-import { displayMove } from '../../messaging/cards'
-import { gameName, roomGames, type RoomGame } from '../../messaging/games'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { SnapPage } from '../components/Snaps'
+import { challenge, limited, mediaLabel } from '../../messaging/media'
+import { gameStatus, myTurn, type RoomGame } from '../../messaging/games'
 import type { EngineStatus } from '../../messaging/engine'
 import type { MemberView, MessageView, RoomView } from '../../messaging/view'
 import { LIMITS } from '../../protocol/schema'
@@ -23,6 +23,7 @@ import {
 } from '../components/icons'
 import { InviteSheet, ProfileSheet } from '../components/sheets'
 
+const Snaps = lazy(() => import('../components/Snaps').then(m => ({ default: m.Snaps })))
 const Games = lazy(() => import('../components/Games').then(m => ({ default: m.Games })))
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
@@ -40,7 +41,8 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   const [infoFor, setInfoFor] = useState<MessageView | null>(null)
 
   const [game, setGame] = useState<string | null>(null)
-  const { rounds, byMessage } = useMemo(() => roomGames(room?.messages ?? []), [room?.messages])
+  const [page, setPage] = useState<SnapPage | null>(null)
+  const covered = game !== null || page !== null
   const engine = controller.engine(roomId)
   const membersByPub = useMemo(() => new Map(room?.members.map((m) => [m.pub, m]) ?? []), [room?.members])
 
@@ -48,14 +50,15 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   const unread = room?.unread ?? 0
   const lastId = room?.last?.id
   useEffect(() => {
-    if (!engine || document.visibilityState !== 'visible') return
+    if (covered || !engine || document.visibilityState !== 'visible') return
     void engine.markRead()
-  }, [engine, unread, lastId])
+  }, [engine, unread, lastId, covered])
   useEffect(() => {
+    if (covered) return
     const onVis = () => document.visibilityState === 'visible' && void engine?.markRead()
     document.addEventListener('visibilitychange', onVis)
     return () => document.removeEventListener('visibilitychange', onVis)
-  }, [engine])
+  }, [engine, covered])
 
   if (!room || !engine) {
     return (
@@ -67,6 +70,12 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   }
 
   const others = room.members.filter((m) => !m.isSelf)
+  const { rounds, byMessage } = room
+  const self = snap.self!.identity.publicKey
+  const turns = [...rounds.values()].filter(r => myTurn(r, self)).length
+  const fresh = room.snaps.filter(s => !challenge(s.mode) && s.from !== self && !s.opened.includes(self)).length
+  const latest = room.snaps.at(-1)
+  const viewSnap = (id: string) => { setGame(null); setPage({ id }) }
 
   return (
     <div className="h-app flex flex-col bg-slate-50 dark:bg-ink-900">
@@ -85,15 +94,27 @@ export function ChatScreen({ roomId }: { roomId: string }) {
             <span className="block truncate text-[16px] leading-tight font-semibold text-slate-900 dark:text-white" data-testid="chat-title">
               {room.title}
             </span>
-            <StatusLine room={room} status={status} />
+            <StatusLine mailbox={controller.mailboxStatus(roomId)} room={room} status={status} />
           </span>
         </button>
-        <button className="rounded-full bg-brand-100 px-3 py-2 text-sm font-semibold text-brand-800 dark:bg-brand-800 dark:text-white"
-          onClick={() => setGame('')}>Games</button>
         <IconButton label="Invite people" onClick={() => setInviteOpen(true)}>
           <ShareIcon size={20} />
         </IconButton>
       </TopBar>
+      <nav aria-label="Room sections" className="room-nav">
+        <button aria-current={!covered ? 'page' : undefined} onClick={() => { setGame(null); setPage(null) }}>Chat</button>
+        <button aria-label="Games" aria-current={game !== null ? 'page' : undefined} onClick={() => setGame('')}>Games
+          {turns > 0 && <span title="Your turns">{turns}</span>}
+        </button>
+        <button aria-label="Snaps" aria-current={page ? 'page' : undefined} onClick={() => setPage({ list: true })}>Snaps
+          {fresh > 0 && <span title="Unopened">{fresh}</span>}
+        </button>
+      </nav>
+      {latest && <button className="flex items-center justify-center gap-2 bg-brand-50 px-4 py-2 text-sm text-brand-800 dark:bg-ink-700 dark:text-brand-100"
+        onClick={() => limited(latest.mode) && latest.opened.includes(self) ? setPage({ list: true }) : viewSnap(latest.id)}>
+        <span className="truncate">{latest.from === self ? 'You' : membersByPub.get(latest.from)?.name ?? 'Someone'} · {mediaLabel(latest)}</span>
+        <b className="shrink-0">{challenge(latest.mode) ? 'Play' : latest.mode === 'story' ? 'View story' : 'Snaps'}</b>
+      </button>}
 
       {snap.isNewUser && snap.self && (
         <div className="flex items-center gap-3 border-b border-brand-700/10 bg-brand-50 px-4 py-2.5 text-sm text-brand-800 dark:border-white/5 dark:bg-brand-800/20 dark:text-brand-100">
@@ -112,9 +133,13 @@ export function ChatScreen({ roomId }: { roomId: string }) {
 
       {game !== null && (
         <Suspense fallback={<Spinner />}>
-          <Games room={room} engine={engine} rounds={rounds} active={game} select={setGame} />
+          <Games room={room} engine={engine} rounds={rounds} active={game} select={setGame} view={viewSnap}
+            create={create => { setGame(null); setPage({ create }) }} />
         </Suspense>
       )}
+      {page && <Suspense fallback={<Spinner />}>
+        <Snaps room={room} engine={engine} page={page} select={setPage} />
+      </Suspense>}
       <MessageList
         gameMessages={byMessage}
         room={room}
@@ -129,6 +154,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
       />
 
       <Composer
+        onCamera={() => { setPage({ create: 'once', replyTo: replyTo?.id }); setReplyTo(null) }}
         roomId={roomId}
         replyTo={replyTo}
         membersByPub={membersByPub}
@@ -166,7 +192,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   )
 }
 
-function StatusLine({ room, status }: { room: RoomView; status: EngineStatus | undefined }) {
+function StatusLine({ room, status, mailbox }: { mailbox?: string; room: RoomView; status: EngineStatus | undefined }) {
   const names = (pubs: string[]) =>
     pubs.map((p) => room.members.find((m) => m.pub === p)?.name ?? 'Someone').join(', ')
   let text: string
@@ -185,7 +211,7 @@ function StatusLine({ room, status }: { room: RoomView; status: EngineStatus | u
     text = room.members.length > 2 ? `${names(online)} online` : 'online'
     tone = 'text-emerald-600 dark:text-emerald-400'
   } else {
-    text = 'Nobody else online'
+    text = mailbox ? (mailbox === 'Connected' ? 'Offline delivery on' : mailbox) : 'Nobody else online'
   }
   return (
     <span className={`block truncate text-xs ${tone}`} data-testid="chat-status" aria-live="polite">
@@ -204,10 +230,10 @@ function EmptyChat({ room, status, onInvite }: { room: RoomView; status?: Engine
       </p>
       <p className="mb-5 text-sm text-slate-500 dark:text-slate-400">
         {alone
-          ? 'Share the invite link. Messages you send now will be delivered when they join.'
+          ? 'Share the invite link so others can join this room.'
           : status?.online.length
             ? 'Messages are end-to-end encrypted and go straight to their device.'
-            : 'Nobody else is online right now. Your messages will wait and send when someone opens the chat.'}
+            : 'Nobody else is online right now. Check delivery info on a message for its status.'}
       </p>
       {alone && (
         <Button onClick={onInvite}>
@@ -263,14 +289,12 @@ function MessageList({
       ) : (
         <div className="mx-auto mt-auto w-full max-w-3xl px-3 py-4">
           <p className="mx-auto mb-4 max-w-xs rounded-lg bg-amber-100/80 px-3 py-1.5 text-center text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
-            🔒 End-to-end encrypted. Stored only on members' devices.
+            🔒 End-to-end encrypted. Anyone with the invite can join.
           </p>
           {room.messages.map((m, i) => {
             const prev = room.messages[i - 1]
             const next = room.messages[i + 1]
             const game = gameMessages.get(m.id)
-            // Keep the invite and the latest move in a run together.
-            if (game && m.id !== game.id && next && gameMessages.get(next.id) === game && sameDay(m.ts, next.ts)) return null
             const newDay = !prev || !sameDay(prev.ts, m.ts)
             const firstOfRun = newDay || prev?.from !== m.from
             const lastOfRun = !next || next.from !== m.from || !sameDay(next.ts, m.ts)
@@ -361,13 +385,13 @@ function Bubble({
               </span>
             </span>
           )}
-          {game && game.id !== m.id && (
+          {game && (
             <span className="block text-xs font-semibold text-brand-700 dark:text-brand-100">
-              {gameName(game)} · Open game
+              🎮 {gameStatus(game, [...membersByPub.values()].find(m => m.isSelf)!.pub, pub => membersByPub.get(pub)?.name ?? 'Someone')}
             </span>
           )}
           <span className="text-[15.5px] leading-snug break-words whitespace-pre-wrap" data-testid="message-text">
-            {linkify(game ? displayMove(m.text) : m.text).map((part, i) =>
+            {linkify(m.text).map((part, i) =>
               part.href ? (
                 <a
                   key={i}
@@ -386,6 +410,7 @@ function Bubble({
           </span>
           <span className="float-right mt-1 ml-2 inline-flex translate-y-0.5 items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
             {formatTime(m.ts)}
+            {m.queued && m.state === 'sent' && <span>Queued</span>}
             {m.mine && <Ticks state={m.state} />}
           </span>
         </button>
@@ -412,6 +437,8 @@ function Bubble({
 
 function Ticks({ state }: { state: MessageView['state'] }) {
   switch (state) {
+    case 'queued':
+      return <span data-state="queued" className="text-xs">Queued</span>
     case 'pending':
       return <ClockIcon size={13} aria-label="Waiting to send" data-state="pending" />
     case 'sent':
@@ -428,6 +455,7 @@ function Ticks({ state }: { state: MessageView['state'] }) {
 // ------------------------------------------------------------------ composer
 
 function Composer({
+  onCamera,
   roomId,
   replyTo,
   membersByPub,
@@ -438,6 +466,7 @@ function Composer({
   roomId: string
   replyTo: MessageView | null
   membersByPub: Map<string, MemberView>
+  onCamera: () => void
   onCancelReply: () => void
   onSend: (text: string) => Promise<void>
   onTyping: (on: boolean) => void
@@ -493,6 +522,11 @@ function Composer({
           void send()
         }}
       >
+        <IconButton label="Create snap" onClick={onCamera}>
+          <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Z"/><circle cx="12" cy="13" r="4"/>
+          </svg>
+        </IconButton>
         <textarea
           id="composer-input"
           ref={ref}
@@ -622,7 +656,9 @@ function MessageInfo({
   return (
     <Sheet open onClose={onClose} title="Delivery info">
       <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">
-        {message.state === 'pending'
+        {message.state === 'queued'
+          ? 'The relay accepted the encrypted message. Waiting for a device to confirm delivery.'
+          : message.state === 'pending'
           ? 'Waiting to send: nobody in this chat has received it yet. It will go out automatically when someone is online.'
           : message.state === 'sent'
             ? 'Stored on at least one other device. Each person below confirms delivery themselves.'

@@ -12,6 +12,7 @@
  * It knows nothing about the UI or about Trystero: it talks to a Store and a
  * RoomTransport, which is what makes it testable with in-memory fakes.
  */
+import { inboxPublic, encryptDirect, decryptDirect } from '../crypto/direct'
 import type { Identity } from '../crypto/identity'
 import { deriveRoomKeys, type RoomKeys } from '../crypto/room'
 import { openEvent, sealEvent, signHello, verifyHello } from '../crypto/seal'
@@ -19,7 +20,7 @@ import {
   isSealedEvent,
   LIMITS,
   parseFrame,
-  PROTOCOL_VERSION,
+  versionFor,
   type BodyByType,
   type EventType,
   type Frame,
@@ -89,6 +90,7 @@ export class RoomEngine {
   private lastJoinAt = 0
 
   /** transport peer id -> verified public key */
+  private v2Peers = new Set<string>()
   private peerPub = new Map<string, string>()
   /** transport peer id -> ids that peer is known to hold */
   private peerHas = new Map<string, Set<string>>()
@@ -198,6 +200,7 @@ export class RoomEngine {
   private async leaveTransport() {
     const t = this.transport
     this.transport = null
+    this.v2Peers.clear()
     this.peerPub.clear()
     this.peerHas.clear()
     this.typingUntil.clear()
@@ -267,6 +270,51 @@ export class RoomEngine {
     return status
   }
 
+  async configureMailbox(provider?: string) {
+    await this.locked(() => this.updateRoom({
+      mailbox: provider ? { provider, after: this.room.seq } : undefined,
+      deletions: provider && this.room.mailbox?.provider === provider ? this.room.deletions : undefined,
+    }))
+    this.emit()
+  }
+
+  async trackDeletion(job: import('../storage/types').Deletion, done = false) {
+    await this.locked(async () => {
+      if (!this.running || !this.room.mailbox) return
+      const deletions = (this.room.deletions ?? []).filter(d => d.hash !== job.hash)
+      if (!done) deletions.push(job)
+      await this.updateRoom({ deletions })
+    })
+  }
+
+  async markQueued(id: string, queuedUntil: number) {
+    await this.locked(async () => {
+      const e = await this.deps.store.getEvent(id)
+      if (this.running && e?.room === this.roomId && !e.gone && e.from === this.identity.publicKey)
+        await this.deps.store.putEvent({ ...e, queuedUntil })
+    })
+    this.emit()
+  }
+
+  hasEvent(id: string) {
+    return this.deps.store.getEvent(id).then(e => e?.room === this.roomId)
+  }
+
+  /** Relay storage never counts as a peer acknowledgement. */
+  async receiveMail(events: SealedEvent[]) {
+    let changed = false
+    for (const e of events) {
+      if (!this.running || !isSealedEvent(e) || e.r !== this.roomId) break
+      const result = await this.locked(() => this.ingest(e, true))
+      if (result === 'rejected') break
+      if (typeof result !== 'object') continue
+      changed = true
+      if (!result.gone && result.type === 'chat') this.pendingDelivered.add(e.id)
+    }
+    if (this.pendingDelivered.size) this.scheduleReceipts()
+    if (changed) this.emit()
+  }
+
   /** All locally stored events for this room (including tombstones). */
   events(): Promise<StoredEvent[]> {
     return this.deps.store.roomEvents(this.roomId)
@@ -323,6 +371,22 @@ export class RoomEngine {
 
   // ------------------------------------------------------------- outgoing
 
+  private async inboxFor(pub: string) {
+    const entries = (await this.events()).filter(e => e.type === 'inbox' && e.inner && e.from === pub)
+    const latest = entries.sort((a, b) => b.seq - a.seq)[0]
+    if (!latest) throw Error('Wait for this person to connect with an updated version of Sotto.')
+    return (latest.inner!.body as BodyByType['inbox']).key
+  }
+
+  async sealDirect(to: string, caption: string, media: Uint8Array) {
+    return encryptDirect(this.identity, this.roomId, to, await this.inboxFor(to), caption, media)
+  }
+
+  async readDirect(from: string, to: string, cipher: Uint8Array) {
+    const peer = from === this.identity.publicKey ? to : from
+    return decryptDirect(this.identity, this.roomId, from, to, await this.inboxFor(peer), cipher)
+  }
+
   sendChat(text: string, replyTo?: string): Promise<StoredEvent> {
     const body: BodyByType['chat'] = { text }
     if (replyTo) body.replyTo = replyTo
@@ -342,14 +406,17 @@ export class RoomEngine {
     return this.publish('profile', { name, emoji, color })
   }
 
+  onOutgoing?: () => void
+
   /** Create, sign, encrypt and persist an event, then send it to every connected peer. */
   async publish<T extends EventType>(type: T, body: BodyByType[T], options: { exp?: number } = {}) {
     const record = await this.locked(async () => {
       const now = this.now()
+      if (!this.running && (type === 'part' || type === 'snap')) throw Error('Room closed during send.')
       const seq = this.room.seq + 1
       const lamport = this.room.lamport + 1
       const inner: InnerEvent<T> = {
-        v: PROTOCOL_VERSION,
+        v: versionFor(type),
         type,
         room: this.roomId,
         from: this.identity.publicKey,
@@ -378,12 +445,13 @@ export class RoomEngine {
       await this.updateRoom({
         seq,
         lamport,
-        lastActivity: type === 'chat' ? now : this.room.lastActivity,
+        lastActivity: type === 'chat' || type === 'snap' ? now : this.room.lastActivity,
       }, stored)
       this.pendingCount++
       return stored
     })
     this.broadcast([record.sealed!])
+    if (type !== 'part') this.onOutgoing?.()
     this.emit()
     return record
   }
@@ -395,11 +463,16 @@ export class RoomEngine {
       if (peer === exceptPeer) continue
       const has = this.peerHas.get(peer)
       const toSend = has ? sealed.filter((s) => !has.has(s.id)) : sealed
-      for (const batch of chunk(toSend, LIMITS.eventsPerFrame)) this.sendTo(peer, { t: 'ev', e: batch })
+      for (const batch of eventBatches(toSend)) this.sendTo(peer, { t: 'ev', e: batch })
     }
   }
 
   private sendTo(peer: string, frame: Frame) {
+    if (frame.t === 'ev' && !this.v2Peers.has(peer)) {
+      const e = frame.e.filter(event => event.v === 1)
+      if (!e.length) return
+      frame = { ...frame, e }
+    }
     this.transport?.send(frame, [peer])
   }
 
@@ -481,6 +554,11 @@ export class RoomEngine {
     if (!body || body.name !== p.name || body.emoji !== p.emoji || body.color !== p.color) {
       await this.publishProfile()
     }
+    const key = await inboxPublic(self.identity, this.roomId)
+    if (!events.some(e => e.from === self.identity.publicKey && e.type === 'inbox' &&
+      (e.inner?.body as BodyByType['inbox'] | undefined)?.key === key)) {
+      await this.publish('inbox', { key })
+    }
   }
 
   // ------------------------------------------------------------ incoming
@@ -502,6 +580,7 @@ export class RoomEngine {
 
   private onPeerLeave(peer: string) {
     const pub = this.peerPub.get(peer)
+    this.v2Peers.delete(peer)
     this.peerPub.delete(peer)
     this.peerHas.delete(peer)
     this.syncingFrom.delete(peer)
@@ -514,6 +593,7 @@ export class RoomEngine {
   }
 
   private async sendSummaryTo(peer: string) {
+    this.sendTo(peer, { t: 'caps', v: 2 })
     const events = await this.events()
     this.sendTo(peer, { t: 'sum', s: buildSummary(events) })
   }
@@ -526,6 +606,9 @@ export class RoomEngine {
     const frame = parseFrame(raw)
     if (!frame) return this.reject('bad-frame')
     switch (frame.t) {
+      case 'caps':
+        this.v2Peers.add(fromPeer)
+        return
       case 'hello': {
         if (Math.abs(this.now() - frame.ts) > 24 * 3600_000) return this.reject('stale-hello')
         if (!verifyHello(frame.from, this.roomId, fromPeer, frame.ts, frame.sig)) return this.reject('bad-hello')
@@ -535,9 +618,12 @@ export class RoomEngine {
       }
       case 'sum': {
         const events = await this.events()
-        const missing = missingFrom(frame.s, events, 2000, this.peerHas.get(fromPeer))
-        for (const batch of chunk(missing, LIMITS.eventsPerFrame)) {
-          this.sendTo(fromPeer, { t: 'ev', e: batch.map((e) => e.sealed!), s: 1 })
+        // Legacy clients cannot acknowledge new event types. Exclude those
+        // before paging so media never crowds chat out of their sync replies.
+        const compatible = this.v2Peers.has(fromPeer) ? events : events.filter(e => e.sealed?.v === 1)
+        const missing = missingFrom(frame.s, compatible, 2000, this.peerHas.get(fromPeer))
+        for (const batch of eventBatches(missing.map(e => e.sealed!))) {
+          this.sendTo(fromPeer, { t: 'ev', e: batch, s: 1 })
         }
         this.sendTo(fromPeer, { t: 'sd', n: missing.length })
         return
@@ -633,7 +719,7 @@ export class RoomEngine {
           const toSend = live.filter((e) => e.from !== pub && !has?.has(e.id)).map((e) => e.sealed!)
           if (toSend.length) {
             this.stats.forwarded += toSend.length
-            for (const batch of chunk(toSend, LIMITS.eventsPerFrame)) this.sendTo(peer, { t: 'ev', e: batch })
+            for (const batch of eventBatches(toSend)) this.sendTo(peer, { t: 'ev', e: batch })
           }
         }
       }
@@ -642,7 +728,7 @@ export class RoomEngine {
   }
 
   /** Validate and store one sealed event. Must run inside `locked`. */
-  private async ingest(sealed: SealedEvent): Promise<'stored' | 'duplicate' | 'rejected' | StoredEvent> {
+  private async ingest(sealed: SealedEvent, mailbox = false): Promise<'stored' | 'duplicate' | 'rejected' | StoredEvent> {
     const store = this.deps.store
     if (await store.getEvent(sealed.id)) {
       this.stats.duplicates++
@@ -654,6 +740,7 @@ export class RoomEngine {
       return 'rejected'
     }
     const inner = opened.inner
+    if (mailbox && inner.from === this.identity.publicKey) return 'rejected'
     const now = this.now()
     if (inner.ts > now + LIMITS.futureSkewMs) {
       this.reject('future-timestamp')
@@ -685,7 +772,7 @@ export class RoomEngine {
     if (inner.from === this.identity.publicKey) record.acked = true // our own event coming back (e.g. after reinstall)
     const patch: Partial<RoomRecord> = { lamport: Math.max(this.room.lamport, inner.lamport) }
     if (inner.from === this.identity.publicKey) patch.seq = Math.max(this.room.seq, inner.seq)
-    if (inner.type === 'chat' && !expired) patch.lastActivity = Math.max(this.room.lastActivity, now)
+    if ((inner.type === 'chat' || inner.type === 'snap') && !expired) patch.lastActivity = Math.max(this.room.lastActivity, now)
     await this.updateRoom(patch, record)
     this.stats.stored++
     return record
@@ -728,4 +815,21 @@ export class RoomEngine {
       return toBury.size
     })
   }
+}
+
+// A frame of 100 media chunks could exceed the transport's byte limit.
+// Envelope fields are bounded ASCII, including the base64url ciphertext.
+export function eventBatches(events: SealedEvent[]) {
+  const batches: SealedEvent[][] = []
+  let bytes = 0
+  for (const e of events) {
+    const size = e.c.length + 256
+    if (!batches.length || bytes + size > LIMITS.frameBytes || batches.at(-1)!.length >= LIMITS.eventsPerFrame) {
+      batches.push([])
+      bytes = 0
+    }
+    batches.at(-1)!.push(e)
+    bytes += size
+  }
+  return batches
 }

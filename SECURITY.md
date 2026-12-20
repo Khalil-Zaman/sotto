@@ -12,7 +12,7 @@ than a public issue. Include steps to reproduce and the commit you tested.
 
 | Threat | Protection |
 | --- | --- |
-| Static host, Nostr relays, STUN servers reading messages | All messages are AES-256-GCM encrypted with a key that only exists in invite links and on members' devices. Relays only carry connection offers, themselves encrypted with a separate derived password. |
+| Static host, Nostr relays, STUN servers reading messages | All messages are AES-256-GCM encrypted with a key that only exists in invite links and on members' devices. Signalling uses an independent password. Optional mailboxes hold encrypted packets and Blossom stores ciphertext. |
 | Someone without the link joining | They can't decrypt the encrypted signalling, so they can't connect, and they couldn't read or forge events anyway. |
 | A member impersonating another member | Every event is signed with the sender's Ed25519 key, and the signature is checked after decryption. Display names are not identity: compare **safety codes** (chat details) to verify a person. The UI flags two members with the same name. |
 | Tampering or replay in transit | AEAD plus content-addressed IDs. Duplicates are ignored. A second event with the same `(sender, seq)` is rejected (equivocation). Events dated over an hour in the future are rejected. |
@@ -46,6 +46,19 @@ than a public issue. Include steps to reproduce and the commit you tested.
 - **The dev relay (`tools/dev-relay.mjs`) doesn't verify Nostr signatures.** It's for local testing
   only and must never face the internet.
 
+## Snaps and game threads
+
+All members can see game discussions, guesses, shared stories and room snaps. Card hands are hidden
+in the UI and recoverable from game history. Individual snaps have additional recipient encryption
+for the caption and media. All peers still see routing, format, timing, size, opening and reaction
+metadata. The device seed also derives its inbox secret. A backup or device compromise exposes past
+direct snaps when the ciphertext is available. There is no forward secrecy or independent review.
+
+One-opening and ten-second modes are UI limits. A signed receipt is stored before display. Data may
+remain until expiry. A modified client, cleared history, alternate device identity or screen recording
+can defeat these limits. Camera and microphone access is requested only on recording actions.
+Deployment headers allow self-origin capture and restrict audio and video playback to local blob URLs.
+
 ## Cryptographic choices
 
 | Purpose | Algorithm | Implementation |
@@ -65,3 +78,23 @@ storage bound.
 Changes under `src/crypto`, `src/protocol`, `src/messaging`, `src/network`, the CSP or headers need
 review by someone other than the author (`.github/CODEOWNERS`; enable "Require review from Code Owners"
 in branch protection). AI-generated changes to these areas need the same human review.
+
+
+## Optional offline delivery
+
+Opt-in applies per browser and room. Other members can independently enable storage for their own
+outgoing activity, including replies and receipts. A stable opaque topic links packets for one room.
+Nostr operators see client IPs, packet sizes, times and requested expirations. Blossom sees IPs,
+ciphertext sizes, hashes and access patterns. Operators can correlate uploads with downloads.
+The builds use explicit provider origins. No URL supplied by a peer or upload response is followed.
+
+Anyone with an invite and access to retained relay packets can recover room file keys, including
+after nominal expiry. Direct media still uses recipient encryption inside the file. There is no
+forward secrecy or guaranteed deletion. Clients discard expired packets. The sender stores a
+per-file authorization seed for best-effort deletion after expiry and retries for up to seven more
+days while active. Closing the app delays cleanup. Disabling, deleting local data or changing
+providers can prevent it. Interrupted sends can leave extra encrypted copies.
+
+A relay can withhold traffic, lie about acceptance, flood subscriptions or return stale packets.
+Only verified inner events enter room history. A relay acknowledgement remains distinct from
+delivery. The loopback fixtures are disposable development tools. Never expose them publicly.

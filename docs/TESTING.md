@@ -4,7 +4,7 @@ Three kinds of evidence, kept separate on purpose. Nothing here claims more than
 
 ## 1. Simulated (Vitest, Node, in-memory network)
 
-`npm test` runs 74 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
+`npm test` runs 82 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
 shuffle delivery order and block specific peer pairs.
 
 | Area | What's proven | File |
@@ -27,6 +27,8 @@ shuffle delivery order and block specific peer pairs.
 | Durability | outbox survives an engine restart and flushes when a peer appears; sequence numbers stay monotonic across restarts | `messaging/engine.test.ts` |
 | Untrusted input | garbage frames, wrong-key envelopes, replays, equivocation, future timestamps | `messaging/engine.test.ts` |
 | Expiry | expired messages are removed, are not re-imported from a stale peer, and never reach a new peer | `messaging/engine.test.ts` |
+| Media | v1 compatibility, strict v2 validation, byte-limited batches, direct relay through an offline recipient’s peer and expiry | `messaging/media.test.ts` |
+| Mailbox | packet authentication, tamper rejection, size and URL bounds, duplicates and relay vs. peer evidence | `messaging/mailbox.test.ts` |
 | Storage | the same contract tests against MemoryStore and IndexedDB (fake-indexeddb) | `storage/store.test.ts` |
 
 ## 2. Automated browser tests (Playwright, real Chromium, real WebRTC)
@@ -34,18 +36,23 @@ shuffle delivery order and block specific peer pairs.
 `npm run e2e` builds the production bundle and serves it next to a local Nostr relay
 (`tools/dev-relay.mjs`). STUN is off, so peers connect over host candidates on one machine. Each
 person is an isolated browser context with its own IndexedDB. Every test runs twice: at a 1280×800
-desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 18 tests.
+desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 36 tests.
 
 | Test | Covers |
 | --- | --- |
 | two people | invite link join; secret removed from URL; presence; real-time text; read ticks; typing indicator; quoted reply; reaction; HTML shown as text |
 | three devices | the full store-and-forward story above, through the real UI, with tabs actually closed and reopened |
+| Nostr and Blossom | non-overlapping sessions exchange text, view-once photo, reply and receipts, then exercise signed deletion after simulated expiry |
+| consent and retry | history before opt-in stays local, reconnect drains the queue, disabling persists across reload |
 | offline queue | message sent alone stays pending through a page reload, then flushes when a peer joins |
 | persistence | history survives reload; damaged invite links are refused with a clear message |
 | static build | CSP meta present and strict; manifest installable; service worker served |
 | cards | three isolated profiles join, deal and play all three games, then verify the hand survives reload |
 | room games | two players, both boards, reload and rematch |
 | rejoin | delete, reload, rejoin and send while the other person is away |
+| snaps | view-once reload, ten-second timer, stories, reactions, recipient selection across three profiles |
+| creative games | game discussion isolation, move history, drawing guesses alongside a board, caption voting, photo hunt entries and winner |
+| recording | synthetic microphone and camera, media preview and playback after posting |
 | single tab | a second tab is blocked and can take over |
 
 `npm run bench` measures 2, 5, 10 and 20 peers: see [BENCHMARKS.md](BENCHMARKS.md).
@@ -54,6 +61,8 @@ desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 18 
 
 None of the following has been verified. Each needs a person with the devices:
 
+- [ ] Independent relay and Blossom implementations, CORS, quotas, expiry, and server deletion policies
+- [ ] Physical cameras, microphones, codec compatibility and recording permissions on mobile
 - [ ] Android Chrome ↔ desktop Chrome over the internet with the **public** Nostr relays
 - [ ] iPhone Safari (browser and installed to Home Screen) ↔ any other device
 - [ ] Two phones on different mobile networks (carrier NAT, where failures without TURN are expected)

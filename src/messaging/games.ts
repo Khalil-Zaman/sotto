@@ -122,3 +122,25 @@ export function roomGames(messages: MessageView[]) {
   }
   return { rounds, byMessage }
 }
+
+export function gameOver(r: RoomGame) {
+  return isCardRound(r) ? !!r.table?.winners.length : finished(r)
+}
+export function myTurn(r: RoomGame, self: string) {
+  if (gameOver(r)) return false
+  if (isCardRound(r)) return r.table ? r.players[r.table.current] === self : r.players[0] === self && r.players.length >= 3
+  return r.players[turn(r)] === self
+}
+export function gameStatus(r: RoomGame, self: string, name: (pub: string) => string) {
+  if (isCardRound(r)) {
+    const t = r.table
+    if (!t) return r.players.length + ' of 5 seats · ' + (r.players.length < 3 ? 'Need ' + (3 - r.players.length) + ' more' : 'Ready to deal')
+    if (t.winners.length) return t.winners.map(i => name(r.players[i]!)).join(' & ') + (t.winners.length > 1 ? ' tied' : ' won!')
+    return myTurn(r, self) ? 'Your turn' : 'Waiting for ' + name(r.players[t.current]!)
+  }
+  if (r.winning.length) return name(r.players[1 - turn(r)]!) + ' won!'
+  if (finished(r)) return 'Draw'
+  if (canPlay(r, self)) return r.players.length === 1 && turn(r) ? 'Play to join as O' : 'Your turn'
+  const next = r.players[turn(r)]
+  return next ? 'Waiting for ' + name(next) : 'Waiting for a second player'
+}

@@ -1,12 +1,12 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { providerOrigin } from './src/network/providers.ts'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 /**
  * Content Security Policy, injected into the built index.html only (Vite's
- * dev server needs inline scripts for hot reload). Relays are the only
- * third-party connections the app makes.
+ * dev server needs inline scripts for hot reload). Optional providers are restricted to configured origins.
  */
 function csp(env: Record<string, string>): Plugin {
   const relays = (env.VITE_NOSTR_RELAYS ?? '')
@@ -14,12 +14,17 @@ function csp(env: Record<string, string>): Plugin {
     .map((s) => s.trim())
     .filter(Boolean)
   const connect = relays.length ? ["'self'", ...relays] : ["'self'", 'wss:']
+  const mailbox = providerOrigin(env.VITE_MAILBOX_RELAY, 'wss:')
+  const blossom = providerOrigin(env.VITE_BLOSSOM_ORIGIN, 'https:')
+  if (mailbox) connect.push(mailbox)
+  if (mailbox && blossom) connect.push(blossom)
   const policy = [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     `connect-src ${connect.join(' ')}`,
+    "media-src blob:",
     "worker-src 'self'",
     "manifest-src 'self'",
     "object-src 'none'",

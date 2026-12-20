@@ -19,7 +19,15 @@ export interface SelfRecord {
   createdAt: number
 }
 
+export interface Deletion {
+  hash: string
+  seed: string
+  until: number
+}
+
 export interface RoomRecord {
+  mailbox?: { provider: string; after: number }
+  deletions?: Deletion[]
   id: string
   /** the room secret from the invite fragment (base64url) */
   secret: string
@@ -57,6 +65,7 @@ export interface StoredEvent {
   gone?: true
   /** own events only: at least one peer confirmed it stored this event */
   acked?: boolean
+  queuedUntil?: number
 }
 
 export type RoomClock = Pick<RoomRecord, 'seq' | 'lamport'>

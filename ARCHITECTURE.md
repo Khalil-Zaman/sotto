@@ -42,7 +42,7 @@ The signalling password and the message key are independent: knowing one doesn't
 requests or Referer headers. The app reads it once, stores the room, then `history.replaceState`s it
 away. `n` and `t` are display hints only, shown until real data syncs.
 
-## Message envelope (protocol v1)
+## Message envelope (protocol v1 and v2)
 
 Two layers. What peers store and forward (`SealedEvent`):
 
@@ -75,12 +75,47 @@ adding one needs a protocol version bump.
 **Opening order:** room ID check → id check → AES-GCM decrypt → strict schema validation → inner room
 must match → signature check → future-timestamp check (max 1 h skew) → `(sender, seq)` uniqueness.
 
+### Version 2 extensions
+
+Ordinary chat, game invitations and moves, profiles, reactions, room titles and chat receipts keep
+their v1 encoding. Room key derivation, room ID and hello proofs stay on their original labels.
+Peers advertise v2 with a `caps` frame before each summary. Peers without that capability receive
+only v1 events, including on eager sends, retries and forwards. Legacy clients ignore the extra frame.
+Version 2 envelopes carry the new event types below. The signed inner version must match the envelope.
+AAD and signatures use the corresponding version in their domain labels. Each event type is valid
+under exactly one version. All events use the same clocks, persistence, acknowledgement and sync path.
+
+| Event | Use |
+| --- | --- |
+| inbox | Signed per-room X25519 public key |
+| part | Up to 15,000 base64url characters of media |
+| snap | Ordered list of 1–96 unique part IDs, validated format, mode, caption and optional target or reply |
+| opened | Explicit media opening receipt for one snap |
+| thread | Game root ID, discussion text and optional winning entry ID |
+
+Photos are redrawn to a canvas, scaled to at most 1080 pixels per side and exported as JPEG.
+Voice and video use MediaRecorder. The sender publishes parts first and the manifest last.
+All parts must belong to the same signer, precede the manifest in sender sequence and match its
+expiry. Missing parts wait for sync. Frames are split by both event count and encoded size.
+Closing the app mid-send may leave unreferenced parts in history until expiry or pruning.
+A one-opening viewer commits its signed opening receipt before showing the media. Expiring manifests,
+parts and opening receipts share a deadline. The engine replaces expired records with tombstones.
+
+For direct snaps, each device derives a distinct per-room inbox secret using HKDF-SHA256 with
+the device seed, room ID salt and `sotto/v2/inbox` label. A signed inbox event publishes the
+X25519 public key. The sender and recipient use X25519 and HKDF-SHA256 with the room ID salt and
+`sotto/v2/direct/<sender>/<recipient>` label. The inner AES-GCM payload contains a two-byte
+caption length, UTF-8 caption and media bytes, with a random 12-byte IV prepended to the ciphertext.
+The outer signed room events bind the manifest, both identities and ordered chunk IDs.
+Other room devices store and relay the ciphertext. This design is experimental and needs independent review.
+
 ## Wire frames
 
 All frames are JSON over a single Trystero action, validated by `parseFrame` before use.
 
 | Frame | Purpose |
 | --- | --- |
+| `caps {v:2}` | This peer can receive v2 events. |
 | `hello {from, ts, sig}` | Proves which identity is behind a transport peer id. Signed over room ID and the sender's own transport id, so it can't be replayed on another connection. |
 | `sum {s}` | "Here's what I hold." Per sender: contiguous high-water mark `c` plus extra seqs `x` above it. |
 | `ev {e[], s?}` | Sealed events (max 100). `s:1` marks a reply to a summary. |
@@ -117,7 +152,8 @@ still waiting to send are never pruned.
 
 | State | Evidence required |
 | --- | --- |
-| pending | persisted locally, no peer has acked |
+| pending | persisted locally, awaiting transfer |
+| queued | a configured relay accepted the encrypted packet and its requested lifetime has not elapsed |
 | sent | at least one peer acked storing it (`ack`) |
 | delivered | a signed `receipt` from every other known member |
 | read | a signed read `receipt` from every other known member (read receipts can be turned off) |
@@ -127,6 +163,11 @@ Bob got her message even if they're never online together. All of this is comput
 `messaging/view.ts`, which is a pure function, so arrival order doesn't matter.
 
 ## Room games
+
+The projection indexes each invitation and its valid move chain by root ID. Only invitations
+appear in the main conversation. Each game has its own discussion, and turn badges derive from
+the current board or table. Creative games use a sketch, caption photo or hunt prompt as the
+root. The host's first award selects the winner. Games can proceed independently and resume after sync.
 
 A round starts with an ordinary chat invitation. Each move is a readable chat reply to the previous
 move or invitation. No additional frame or event type is needed. Older clients display the conversation
@@ -159,7 +200,7 @@ jitter (2 s doubling to 2 min) when it has no peers, plus an immediate retry on 
 `visibilitychange` and `pageshow`. Browsers suspend background tabs, so the app assumes connections
 die whenever it's hidden.
 
-To add a strategy (self-hosted relay, MQTT, a mailbox), implement `TransportFactory` and pass it to
+To add a strategy (self-hosted signalling relay or MQTT), implement `TransportFactory` and pass it to
 `AppController`. The messaging core doesn't change.
 
 ## Storage
@@ -180,3 +221,28 @@ can't collide.
   must not drop it.
 - **New transport or mailbox:** implement `TransportFactory` (`network/transport.ts`). A mailbox can
   act as a peer that answers `sum` with stored `ev` frames. It only ever sees ciphertext.
+
+
+## Optional mailbox adapter v1
+
+The AppController attaches one Mailbox to an opted-in room. WebRTC still sends immediately.
+The adapter reads committed events authored by this device after the consent sequence, plus
+the latest profile and public inbox key. It wakes on send, resume and an open-app 30-second timer.
+This is a separate transport format. Existing WebRTC frames, signed events, key labels and
+version negotiation are unchanged.
+
+HKDF-SHA256 from the invite secret with a zero salt and independent labels `sotto/mail/v1/tag`
+and `sotto/mail/v1/key` yields a 32-byte topic and a 32-byte encryption key. Each regular Nostr
+kind 4578 event has a fresh Schnorr signer, a hex topic tag t and an expiration tag in seconds.
+Content is base64url of a random 12-byte nonce and AES-GCM ciphertext including its tag. The
+encrypted JSON contains v=1, until in milliseconds, one signed sealed event and optionally a
+file reference. The deadline is capped by both the signed timestamp plus seven days and expiry.
+Filters request 500 events with a 60-second overlap after successful sync. Relay OK sets
+queuedUntil locally. It never sets acked or clears the direct outbox.
+
+For a snap, the file is the ordered JSON array of already sealed parts, encrypted in the same
+nonce-prefixed format with an independent random 256-bit key. Only the packet contains the
+file key, ciphertext SHA-256 and size. A separate random signing seed authorizes Blossom upload
+and later deletion. Downloads are bounded and checked against the digest and manifest part IDs.
+The engine applies its ordinary signature, room, duplicate, sequence and expiry checks to each
+part and the manifest. Room members still need the recipient's private key for direct media.

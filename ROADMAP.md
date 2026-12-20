@@ -8,20 +8,16 @@ In priority order. Each item should ship with tests and a note in TESTING.md say
    Chrome, iPhone Safari (browser and Home Screen), desktop, mobile-network NAT. Fix what breaks.
 2. **Connection diagnostics:** a "can't connect directly" state when relays are reachable but WebRTC
    fails, with a plain explanation.
-3. **Images:** compress in the browser, send in encrypted chunks, show progress and full-screen
-   previews; text always goes first. Decide whether media is relayed by other members or sent
-   directly only.
-4. **Disappearing messages UI:** a room setting (off / 1 h / 1 day / 7 days). The engine already
-   enforces `exp` and tombstones. Add view-once photos with the same honesty about screenshots.
+3. **Media reliability**. Prioritise text during large transfers, clean up interrupted uploads and
+   verify audio and video formats on real devices.
+4. **Disappearing messages**. Extend snap expiry controls to ordinary text.
 5. **QR invite codes** for in-person sharing (a camera scan instead of pasting a link).
 6. **Local search, mute, archive.**
 
 ## v0.2: reach and reliability
 
-7. **Optional encrypted mailbox nodes:** anyone can run one. A mailbox is a passive peer that holds
-   ciphertext for a bounded time and answers sync, so messages arrive even when nobody else is online.
-   Fits behind `TransportFactory` with no change to crypto or the messaging core. Candidate: publish
-   sealed events as Nostr events to member-chosen relays.
+7. **Mailbox interoperability.** Exercise optional Nostr and Blossom delivery on independent
+   providers, add pagination and test retention and rate limits in busy rooms.
 8. **Optional TURN**, configured by deployers (already supported in config), plus docs for a cheap
    self-hosted coturn.
 9. **Larger rooms:** Trystero `scale()` for multi-hop gossip beyond about 10 to 15 people.
@@ -38,5 +34,4 @@ In priority order. Each item should ship with tests and a note in TESTING.md say
 
 ## Not planned
 
-Games, feeds, stories, calls, AI features, monetisation, native apps. The message schema leaves room
-for structured types later, but v0 stays a messenger.
+Public feeds, calls, AI features, monetisation and native apps.

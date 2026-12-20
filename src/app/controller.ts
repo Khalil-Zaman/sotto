@@ -2,6 +2,8 @@
  * AppController: glue between storage, one RoomEngine per conversation and the
  * React UI. Exposes an immutable snapshot for useSyncExternalStore.
  */
+import type { Mailbox } from './mailbox'
+import { provider } from './mailConfig'
 import { generateIdentity, identityFromSecret } from '../crypto/identity'
 import { newRoomSecret, roomIdFromSecret } from '../crypto/room'
 import { RoomEngine, type EngineStatus } from '../messaging/engine'
@@ -41,6 +43,7 @@ const LOCK_NAME = 'sotto-active-tab'
 export class AppController {
   private store!: Store
   private self!: SelfRecord
+  private mailboxes = new Map<string, Mailbox>()
   private engines = new Map<string, RoomEngine>()
   private views = new Map<string, RoomView>()
   private listeners = new Set<Listener>()
@@ -158,6 +161,8 @@ export class AppController {
     window.removeEventListener('online', this.resumeAll)
     document.removeEventListener('visibilitychange', this.onVisibility)
     window.removeEventListener('pageshow', this.resumeAll)
+    for (const box of this.mailboxes.values()) box.stop()
+    this.mailboxes.clear()
     await Promise.all([...this.engines.values()].map((e) => e.stop()))
     this.engines.clear()
     this.releaseLock?.()
@@ -170,6 +175,7 @@ export class AppController {
 
   resumeAll = () => {
     for (const e of this.engines.values()) e.resume()
+    for (const box of this.mailboxes.values()) box.wake()
   }
 
   // -------------------------------------------------------------- rooms
@@ -185,7 +191,33 @@ export class AppController {
     engine.subscribe(() => this.scheduleRefresh(room.id))
     await this.refreshView(room.id)
     void engine.start().catch((err) => console.error('room start failed', err))
+    if (provider && room.mailbox?.provider === provider) {
+      try { await this.openMailbox(room.id, engine) }
+      catch { console.warn('Offline delivery module unavailable') }
+    }
     return engine
+  }
+
+  private async openMailbox(id: string, engine: RoomEngine) {
+    const { Mailbox } = await import('./mailbox')
+    if (this.engines.get(id) !== engine || !engine.getRoom().mailbox || this.mailboxes.has(id)) return
+    this.mailboxes.set(id, new Mailbox(engine, this.self.identity.publicKey, () => this.publish()))
+  }
+
+  mailboxStatus(id: string) {
+    return this.mailboxes.get(id)?.status
+  }
+
+  async toggleMailbox(id: string) {
+    const engine = this.engines.get(id)
+    if (!engine || !provider) return
+    const current = this.mailboxes.get(id)
+    await engine.configureMailbox(current ? undefined : provider)
+    if (current) {
+      current.stop()
+      this.mailboxes.delete(id)
+    } else await this.openMailbox(id, engine)
+    this.publish()
   }
 
   private scheduleRefresh(roomId: string) {
@@ -249,6 +281,8 @@ export class AppController {
 
   async deleteRoom(roomId: string) {
     const engine = this.engines.get(roomId)
+    this.mailboxes.get(roomId)?.stop()
+    this.mailboxes.delete(roomId)
     this.engines.delete(roomId)
     this.views.delete(roomId)
     await engine?.stop()

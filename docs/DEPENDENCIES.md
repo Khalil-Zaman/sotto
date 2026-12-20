@@ -17,7 +17,7 @@ origin and `wss:` (or exactly the configured relays at build time).
 | Package | Version | Why | Notes |
 | --- | --- | --- | --- |
 | `trystero` (+ `@trystero-p2p/core`, `@trystero-p2p/nostr`, `@noble/secp256k1`) | 0.27.0, pinned exactly | relay discovery, encrypted signalling, WebRTC setup, chunking | biggest trust dependency after the browser; review diffs before upgrading |
-| `@noble/curves` | ^2.5 | Ed25519 signatures | pure JS, no dependencies |
+| `@noble/curves` | ^2.5 | Ed25519 signatures, X25519 for direct snaps and Schnorr for Nostr and Blossom | browser bundle |
 | `idb` | ^8 | small promise wrapper around IndexedDB | |
 | `react`, `react-dom` | ^19 | UI | |
 
@@ -34,5 +34,6 @@ runs at build time and never ships to users. The available fix is a major downgr
 
 ## Bundle
 
-About 487 KB of JS (160 KB gzipped) and 41 KB of CSS. The service worker precaches about 590 KB. Most
+The main script is about 492 KB (164 KB gzipped), with separate chat, games and snaps chunks.
+The service worker precaches about 619 KB. Most
 of the JS is React and Trystero's crypto and WebRTC code.

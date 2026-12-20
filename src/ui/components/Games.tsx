@@ -1,17 +1,21 @@
 import { useCallback, useState } from 'react'
 import type { RoomEngine } from '../../messaging/engine'
 import type { RoomView } from '../../messaging/view'
-import { games, kinds, invitation, gameName, isCardRound, type RoomGame, turn, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
+import { games, kinds, invitation, gameName, isCardRound, type RoomGame, gameStatus, gameOver, myTurn, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
 import { cardGames, cardKinds, cardInvite } from '../../messaging/cards'
-import { CardTable, tableStatus } from './CardTable'
+import { CardTable } from './CardTable'
+import { Thread } from './Thread'
+import { challenge, challengeNames, mediaLabel, type Challenge } from '../../messaging/media'
 import { Sheet } from './common'
 
-export function Games({ room, engine, rounds, active, select }: {
+export function Games({ room, engine, rounds, active, select, create, view }: {
   room: RoomView
   engine: RoomEngine
   rounds: Map<string, RoomGame>
   active: string | null
   select: (id: string | null) => void
+  create: (mode: Challenge) => void
+  view: (id: string) => void
 }) {
   const close = useCallback(() => select(null), [select])
   const [busy, setBusy] = useState(false)
@@ -32,13 +36,30 @@ export function Games({ room, engine, rounds, active, select }: {
       setBusy(false)
     }
   }
-  function status(r: RoomGame) {
-    if (isCardRound(r)) return tableStatus(r, self, name)
-    if (r.winning.length) return name(r.players[1 - turn(r)]!) + ' won!'
-    if (finished(r)) return 'Draw'
-    if (canPlay(r, self)) return r.players.length === 1 && turn(r) ? 'Play to join as O' : 'Your turn'
-    const next = r.players[turn(r)]
-    return next ? 'Waiting for ' + name(next) : 'Waiting for a second player'
+  const status = (r: RoomGame) => gameStatus(r, self, name)
+  const ordered = [...rounds.values()].reverse().sort((a, b) => Number(myTurn(b, self)) - Number(myTurn(a, self)))
+  const challenges = room.snaps.filter(s => challenge(s.mode)).reverse()
+  const section = (done: boolean) => {
+    const matches = ordered.filter(r => gameOver(r) === done)
+    const creative = challenges.filter(s => !!room.notes.get(s.id)?.some(n => n.from === s.from && n.award) === done)
+    if (!matches.length && !creative.length) return null
+    return <section className="mb-4 border-b border-slate-400/25 pb-3">
+      <h3 className="mb-1 font-bold">{done ? 'Completed games' : 'In progress'}</h3>
+      {matches.map(r => (
+        <button key={r.id} className="block w-full py-2 text-left" onClick={() => select(r.id)}>
+          <span className="block truncate font-semibold">{gameName(r)} · {r.players.map(name).join(' vs ')}</span>
+          <span className="text-sm text-brand-700 dark:text-brand-100">{status(r)}
+            {!isCardRound(r) && ' · ' + r.moves.length + ' moves'} · {room.notes.get(r.id)?.length ?? 0} replies
+          </span>
+        </button>
+      ))}
+      {creative.map(s => (
+        <button key={s.id} className="block w-full truncate py-2 text-left" onClick={() => view(s.id)}>
+          <span className="block truncate font-semibold">{mediaLabel(s)} · {name(s.from)}</span>
+          <span className="text-sm text-brand-700 dark:text-brand-100">{s.caption || 'Open challenge'} · {room.notes.get(s.id)?.length ?? 0} replies</span>
+        </button>
+      ))}
+    </section>
   }
   return (
     <Sheet open={active !== null} title={round ? gameName(round) : 'Room games'} onClose={close}>
@@ -74,6 +95,15 @@ export function Games({ room, engine, rounds, active, select }: {
           </>
         ) : (
           <>
+            {section(false)}
+            <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-300">Creative games · Everyone</h3>
+            <div className="mt-2 mb-5 grid grid-cols-3 gap-2">
+              {(['draw','caption','hunt'] as const).map((k, i) => (
+                <button key={k} className="rounded-xl bg-brand-50 px-1 py-3 text-xs font-semibold text-brand-800 dark:bg-ink-700 dark:text-brand-100" onClick={() => create(k)}>
+                  <span className="mb-1 block text-2xl">{['🎨','💬','🔎'][i]}</span>{challengeNames[k]}
+                </button>
+              ))}
+            </div>
             <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-300">Card tables · 3–5 players</h3>
             {cardKinds.map((k, i) => (
               <button key={k} disabled={busy} className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700"
@@ -100,15 +130,10 @@ export function Games({ room, engine, rounds, active, select }: {
                 <span className="pr-2 text-sm font-bold text-brand-700 dark:text-brand-100">Start</span>
               </button>
             ))}
-            {rounds.size > 0 && <h3 className="mt-4 border-t border-slate-400/30 pt-4 font-bold">Recent rounds</h3>}
-            {[...rounds.values()].reverse().slice(0, 12).map(r => (
-              <button key={r.id} className="block w-full py-2 text-left" onClick={() => select(r.id)}>
-                <span className="block truncate">{gameName(r)} · {r.players.map(name).join(' vs ')}</span>
-                <span className="text-sm text-brand-700 dark:text-brand-100">{status(r)}{!isCardRound(r) && ' · ' + r.moves.length + ' moves'}</span>
-              </button>
-            ))}
+            {section(true)}
           </>
         )}
+        {round && <Thread key={round.id} root={round.id} room={room} engine={engine} />}
         {error && <p role="alert">Couldn’t save your move. Please try again.</p>}
       </div>
     </Sheet>

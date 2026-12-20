@@ -22,14 +22,13 @@ import { sign, verify, type Identity } from './identity'
 import {
   isSignedInner,
   LIMITS,
-  PROTOCOL_VERSION,
   type InnerEvent,
   type SealedEvent,
   type SignedInner,
 } from '../protocol/schema'
 
-const aadFor = (roomId: string) => utf8(`sotto/v${PROTOCOL_VERSION}/event/${roomId}`)
-const sigMessage = (inner: InnerEvent) => utf8(`sotto/v${PROTOCOL_VERSION}/sig\n` + canonicalJson(inner))
+const aadFor = (roomId: string, version: number) => utf8(`sotto/v${version}/event/${roomId}`)
+const sigMessage = (inner: InnerEvent) => utf8(`sotto/v${inner.v}/sig\n` + canonicalJson(inner))
 
 export async function eventIdFor(nonce: Uint8Array, ciphertext: Uint8Array): Promise<string> {
   return toB64u((await sha256(concatBytes(nonce, ciphertext))).slice(0, 16))
@@ -42,14 +41,14 @@ export async function sealEvent(inner: InnerEvent, identity: Identity, encKey: C
   const nonce = randomBytes(12)
   const ciphertext = new Uint8Array(
     await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: bufferSource(nonce), additionalData: bufferSource(aadFor(inner.room)) },
+      { name: 'AES-GCM', iv: bufferSource(nonce), additionalData: bufferSource(aadFor(inner.room, inner.v)) },
       encKey,
       bufferSource(utf8(canonicalJson(signed)))
     )
   )
   const c = toB64u(ciphertext)
   if (c.length > LIMITS.ciphertextChars) throw new Error('event too large')
-  return { v: PROTOCOL_VERSION, id: await eventIdFor(nonce, ciphertext), r: inner.room, n: toB64u(nonce), c }
+  return { v: inner.v, id: await eventIdFor(nonce, ciphertext), r: inner.room, n: toB64u(nonce), c }
 }
 
 export type OpenError = 'bad-id' | 'decrypt-failed' | 'bad-schema' | 'room-mismatch' | 'bad-signature'
@@ -71,7 +70,7 @@ export async function openEvent(sealed: SealedEvent, encKey: CryptoKey, expected
   try {
     plaintext = new Uint8Array(
       await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: bufferSource(nonce), additionalData: bufferSource(aadFor(sealed.r)) },
+        { name: 'AES-GCM', iv: bufferSource(nonce), additionalData: bufferSource(aadFor(sealed.r, sealed.v)) },
         encKey,
         bufferSource(ciphertext)
       )
@@ -86,7 +85,7 @@ export async function openEvent(sealed: SealedEvent, encKey: CryptoKey, expected
   } catch {
     return { ok: false, error: 'bad-schema' }
   }
-  if (!isSignedInner(parsed)) return { ok: false, error: 'bad-schema' }
+  if (!isSignedInner(parsed) || parsed.e.v !== sealed.v) return { ok: false, error: 'bad-schema' }
   if (parsed.e.room !== expectedRoomId) return { ok: false, error: 'room-mismatch' }
   if (!verify(parsed.e.from, sigMessage(parsed.e), parsed.sig)) return { ok: false, error: 'bad-signature' }
   return { ok: true, inner: parsed.e, sig: parsed.sig }
@@ -95,7 +94,7 @@ export async function openEvent(sealed: SealedEvent, encKey: CryptoKey, expected
 // ------------------------------------------------------------------ presence
 
 const helloMessage = (roomId: string, transportPeerId: string, ts: number) =>
-  utf8(`sotto/v${PROTOCOL_VERSION}/hello\n${roomId}\n${transportPeerId}\n${ts}`)
+  utf8(`sotto/v1/hello\n${roomId}\n${transportPeerId}\n${ts}`)
 
 /**
  * Presence proof. Binds our identity to the transport-level peer id of this

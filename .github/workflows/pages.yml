@@ -32,6 +32,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          VITE_MAILBOX_RELAY: ${{ vars.VITE_MAILBOX_RELAY }}
+          VITE_BLOSSOM_ORIGIN: ${{ vars.VITE_BLOSSOM_ORIGIN }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

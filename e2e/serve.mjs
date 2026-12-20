@@ -5,6 +5,7 @@
  * is the same static output as a real deploy, pointed at a local relay.
  */
 import { execSync, spawn } from 'node:child_process'
+import { startBlossom } from '../tools/dev-blossom.mjs'
 import { startRelay } from '../tools/dev-relay.mjs'
 
 const relayPort = Number(process.env.E2E_RELAY_PORT ?? 7791)
@@ -12,6 +13,7 @@ const webPort = Number(process.env.E2E_WEB_PORT ?? 4180)
 const relay = await startRelay({ port: relayPort })
 const env = {
   ...process.env,
+  VITE_MAILBOX_RELAY: relay.url, VITE_BLOSSOM_ORIGIN: await startBlossom(),
   VITE_NOSTR_RELAYS: relay.url,
   VITE_NOSTR_REDUNDANCY: '1',
   VITE_STUN_URLS: '',
