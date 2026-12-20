@@ -9,12 +9,13 @@ import { Button } from './common'
 type Name = (pub: string) => string
 
 
-export function CardTable({ round: r, self, name, busy, send }: {
+export function CardTable({ round: r, self, name, busy, send, seed }: {
   round: CardRound
   self: string
   name: Name
   busy: boolean
   send: (text: string, parent: string) => void
+  seed: (round: string) => string
 }) {
   const t = r.table
   const seat = r.players.indexOf(self)
@@ -60,7 +61,7 @@ export function CardTable({ round: r, self, name, busy, send }: {
               <li key={i} className="flex justify-between gap-2 py-1 text-sm">
                 <span className="truncate">{place + 1}. {name(r.players[i]!)}</span>
                 {place === 0 && <strong className="text-amber-200">{r.kind === 'presidents' ? 'President' : 'Winner'}</strong>}
-                {place === t.seats.length - 1 && r.kind === 'palace' && <strong>Shithead</strong>}
+                {place === t.seats.length - 1 && r.kind === 'palace' && <strong>Last out</strong>}
               </li>
             ))}
           </ol>
@@ -85,12 +86,12 @@ export function CardTable({ round: r, self, name, busy, send }: {
         <div className="mt-3">
           {seat === 0 ? (
             <Button className="w-full" disabled={busy || r.players.length < 3}
-              onClick={() => send(dealText(r.moves), tip)}>Deal cards</Button>
+              onClick={() => send(dealText(r.moves, seed(r.id)), tip)}>Deal cards</Button>
           ) : seat < 0 && r.players.length < 5 ? (
-            <Button className="w-full" disabled={busy} onClick={() => send(joinText, r.id)}>Join table</Button>
+            <Button className="w-full" disabled={busy} onClick={() => send(joinText(seed(r.id)), r.id)}>Join table</Button>
           ) : <p className="text-center text-sm">{seat < 0 ? 'Table full · Watching' : 'Waiting for the host to deal'}</p>}
           <p className="mt-3 text-xs text-slate-600 dark:text-slate-300">
-            Play with friends you trust. Hands are hidden on screen, but anyone with the room history can reconstruct the deal.
+            Play with friends you trust. Every player helps seed the shuffle, so nobody can rig the deal. Hands are hidden on screen, but anyone with the room history can reconstruct them.
           </p>
         </div>
       ) : !done && (

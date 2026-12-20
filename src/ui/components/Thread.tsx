@@ -30,7 +30,9 @@ export function Thread({ root, room, engine, judge, voting, prompt = 'Game messa
         <summary className="cursor-pointer font-semibold">Move history · {moves.length}</summary>
         <ol className="max-h-44 overflow-y-auto py-2">
           {moves.map(m => <li key={m.id} className="py-1 break-words">
-            <b>{m.mine ? 'You' : room.members.find(x => x.pub === m.from)?.name ?? 'Someone'}</b> {displayMove(m.text)}
+            <b>{m.mine ? 'You' : room.members.find(x => x.pub === m.from)?.name ?? 'Someone'}</b>{' '}
+            {m.superseded ? <s>{displayMove(m.text)}</s> : displayMove(m.text)}
+            {m.superseded && <span className="text-slate-600 dark:text-slate-300"> · Didn’t count: another move reached this turn first</span>}
           </li>)}
         </ol>
       </details>}

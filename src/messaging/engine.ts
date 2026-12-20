@@ -30,6 +30,7 @@ import {
 import type { RoomTransport, TransportFactory, TransportIssue } from '../network/transport'
 import type { RoomRecord, SelfRecord, Store, StoredEvent } from '../storage/types'
 import { Backoff } from './backoff'
+import { seedShare } from './cards'
 import { buildSummary, chunk, missingFrom } from './sync'
 
 export interface EngineDeps {
@@ -385,6 +386,11 @@ export class RoomEngine {
   async readDirect(from: string, to: string, cipher: Uint8Array) {
     const peer = from === this.identity.publicKey ? to : from
     return decryptDirect(this.identity, this.roomId, from, to, await this.inboxFor(peer), cipher)
+  }
+
+  /** This device's fair-deal contribution for a card round (see cards.ts). */
+  cardSeed(round: string): string {
+    return seedShare(this.identity, round)
   }
 
   sendChat(text: string, replyTo?: string): Promise<StoredEvent> {

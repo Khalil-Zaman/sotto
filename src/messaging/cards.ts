@@ -1,8 +1,11 @@
+import { sha256 } from '@noble/hashes/sha2.js'
+import { sign, verify, type Identity } from '../crypto/identity'
+import { utf8 } from '../crypto/encoding'
 import type { MessageView } from './view'
 
 export const cardGames = {
   palace: {
-    name: 'Shithead',
+    name: 'Palace',
     hint: 'Empty your hand, then your table',
     rules: 'Play one or more equal cards at least as high as the top card. A 2 resets the pile. A 10 or four equal ranks on top burn it and give you another turn. Draw back to three. Once your hand is empty, use your face-up cards, then flip blind. A failed flip or no legal play means taking the pile. With two players left, every third pickup burns the pile instead. Avoid finishing last.',
   },
@@ -20,7 +23,23 @@ export const cardGames = {
 export type CardKind = keyof typeof cardGames
 export const cardKinds = Object.keys(cardGames) as CardKind[]
 export const cardInvite = (kind: CardKind) => `🎲 ${cardGames[kind].name} · Join the table`
-export const joinText = '🎲 Joined the table'
+const joinPrefix = '🎲 Joined the table · '
+export const joinText = (share: string) => joinPrefix + share
+
+// Fair dealing. Every seated player contributes an Ed25519 signature over the
+// round ID. Ed25519 signatures are deterministic, so a player can't reroll
+// theirs, and nobody can predict another player's without their key. The deck
+// seed hashes all contributions, so neither the host nor a late joiner can
+// grind message IDs for a better deal, and reshuffles are fixed by that seed.
+// Hands are still computable by every member: this stops rigging, not peeking.
+const seedMessage = (round: string) => utf8('sotto/v1/cards-seed\n' + round)
+export const seedShare = (identity: Identity, round: string) => sign(identity, seedMessage(round))
+const validShare = (pub: string, round: string, share: string | undefined) =>
+  !!share && verify(pub, seedMessage(round), share)
+function deckSeed(round: string, shares: string[]) {
+  const digest = sha256(utf8(['sotto/v1/cards-deck', round, ...shares].join('\n')))
+  return Array.from(digest, b => b.toString(16).padStart(2, '0')).join('')
+}
 export const suits = ['♣', '♦', '♥', '♠']
 const ranks = ['3','4','5','6','7','8','9','10','J','Q','K','A','2']
 export const rank = (c: number) => Math.floor(c / 4)
@@ -41,6 +60,8 @@ export interface Table {
   winners: number[]
   pickups: number
   last: string
+  seed: string
+  shuffles: number
 }
 
 export interface CardRound {
@@ -54,7 +75,7 @@ export interface CardRound {
 export const count = (s: Seat) => s.hand.length + s.up.length + s.down.length
 export const source = (s: Seat) => s.hand.length ? s.hand : s.up.length ? s.up : s.down
 
-// A reproducible Fisher-Yates shuffle seeded by the deal event ID. All room
+// A reproducible Fisher-Yates shuffle seeded by the fair deck seed. All room
 // members have the same inputs. This is for friendly play, not secret dealing.
 function shuffle(cards: number[], seed: string) {
   let state = 2166136261
@@ -77,7 +98,7 @@ export function deal(kind: CardKind, players: number, seed: string): Table {
   const seats: Seat[] = Array.from({ length: players }, () => ({ hand: [], up: [], down: [] }))
   const t: Table = {
     kind, seats, stock, pile: [], current: 0, suit: 0, size: 0, leader: 0,
-    passed: [], out: [], winners: [], pickups: 0, last: 'Cards dealt',
+    passed: [], out: [], winners: [], pickups: 0, last: 'Cards dealt', seed, shuffles: 0,
   }
   if (kind === 'presidents') {
     for (let i = 0; stock.length; i++) seats[i % players]!.hand.push(stock.pop()!)
@@ -184,7 +205,7 @@ function pickup(t: Table, seat: Seat) {
   advance(t)
 }
 
-export function applyPlay(t: Table, text: string, eventId: string): boolean {
+export function applyPlay(t: Table, text: string): boolean {
   const p = options(t).find(o => playText(o) === text)
   if (!p) return false
   const seat = t.seats[t.current]!
@@ -202,7 +223,7 @@ export function applyPlay(t: Table, text: string, eventId: string): boolean {
   if (p.action === 'draw') {
     if (!t.stock.length) {
       t.stock = t.pile.splice(0, t.pile.length - 1)
-      shuffle(t.stock, eventId)
+      shuffle(t.stock, t.seed + ':' + ++t.shuffles)
     }
     seat.hand.push(t.stock.pop()!)
     advance(t)
@@ -254,13 +275,16 @@ export function applyPlay(t: Table, text: string, eventId: string): boolean {
   return true
 }
 
-// Record the exact signed join IDs seen by the dealer. A late arrival may
-// sort before the deal but must never change an existing player's hand.
-export const dealText = (joins: string[]) =>
-  '🎲 Dealt cards for ' + (joins.length + 1) + ' · Seats ' + joins.join(' ')
+// Record the exact signed join IDs seen by the dealer, plus the host's seed
+// share. A late arrival may sort before the deal but must never change an
+// existing player's hand.
+export const dealText = (joins: string[], share: string) =>
+  '🎲 Dealt cards for ' + (joins.length + 1) + ' · Seats ' + joins.join(' ') + ' · Seed ' + share
 
 export function displayMove(text: string) {
-  return text.startsWith('🎲 Dealt cards for ') ? text.split(' · Seats ')[0]! : text
+  if (text.startsWith('🎲 Dealt cards for ')) return text.split(' · Seats ')[0]!
+  if (text.startsWith(joinPrefix)) return joinPrefix.slice(0, -3)
+  return text
 }
 
 // Joins all reply to the invitation so simultaneous joiners can take seats.
@@ -268,7 +292,7 @@ export function displayMove(text: string) {
 export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' | 'replyTo'>[]) {
   const byMessage = new Map<string, CardRound>()
   const rounds = new Map<string, CardRound>()
-  const joins = new Map<string, { round: CardRound; pub: string }>()
+  const joins = new Map<string, { round: CardRound; pub: string; share: string }>()
   for (const m of messages) {
     if (!m.text.startsWith('🎲 ')) continue
     if (!m.replyTo) {
@@ -281,26 +305,32 @@ export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' |
     }
     const r = byMessage.get(m.replyTo.id) ?? joins.get(m.replyTo.id)?.round
     if (!r) continue
-    if (!r.table && m.replyTo.id === r.id && m.text === joinText) {
-      joins.set(m.id, { round: r, pub: m.from })
+    if (!r.table && m.replyTo.id === r.id && m.text.startsWith(joinPrefix)) {
+      const share = m.text.slice(joinPrefix.length)
+      if (!validShare(m.from, r.id, share)) continue
+      joins.set(m.id, { round: r, pub: m.from, share })
       if (r.players.includes(m.from) || r.players.length >= 5) continue
       r.players.push(m.from)
     } else if (!r.table) {
-      if (m.from !== r.players[0] || m.text.length > 140) continue
-      const ids = m.text.split(' · Seats ')[1]?.split(' ')
-      if (!ids || ids.length < 2 || ids.length > 4 || m.replyTo.id !== ids.at(-1) || dealText(ids) !== m.text) continue
+      if (m.from !== r.players[0] || m.text.length > 400) continue
+      const [, seats, seed] = m.text.split(/ · (?:Seats|Seed) /)
+      const ids = seats?.split(' ')
+      if (!ids || !seed || ids.length < 2 || ids.length > 4 || m.replyTo.id !== ids.at(-1) ||
+        dealText(ids, seed) !== m.text || !validShare(m.from, r.id, seed)) continue
       const roster = [m.from]
+      const shares = [seed]
       for (const id of ids) {
         const join = joins.get(id)
         if (!join || join.round !== r || roster.includes(join.pub)) break
         roster.push(join.pub)
+        shares.push(join.share)
       }
       if (roster.length !== ids.length + 1) continue
       r.players = roster
       r.moves = ids
-      r.table = deal(r.kind, roster.length, m.id)
+      r.table = deal(r.kind, roster.length, deckSeed(r.id, shares))
     } else {
-      if (m.replyTo.id !== r.moves.at(-1) || m.from !== r.players[r.table.current] || !applyPlay(r.table, m.text, m.id)) continue
+      if (m.replyTo.id !== r.moves.at(-1) || m.from !== r.players[r.table.current] || !applyPlay(r.table, m.text)) continue
     }
     r.moves.push(m.id)
     byMessage.set(m.id, r)
