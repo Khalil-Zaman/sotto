@@ -2,6 +2,8 @@
  * AppController: glue between storage, one RoomEngine per conversation and the
  * React UI. Exposes an immutable snapshot for useSyncExternalStore.
  */
+import { receiverKey } from '../crypto/transfer'
+import { makeTransfer, readTransfer } from './transfer'
 import type { Mailbox } from './mailbox'
 import { provider } from './mailConfig'
 import { generateIdentity, identityFromSecret } from '../crypto/identity'
@@ -15,7 +17,7 @@ import type { Profile, RoomRecord, SelfRecord, Settings, Store } from '../storag
 import type { Invite } from './invite'
 import { randomProfile } from './names'
 
-export type Phase = 'loading' | 'ready' | 'other-tab' | 'taken-over' | 'error'
+export type Phase = 'loading' | 'ready' | 'other-tab' | 'taken-over' | 'paused' | 'error'
 
 export interface StorageInfo {
   /** IndexedDB available (false = memory only, history lost on close) */
@@ -148,6 +150,10 @@ export class AppController {
     const storage: StorageInfo = { durable, persisted: null }
     this.publish({ phase: 'loading', isNewUser, storage })
 
+    if (this.store instanceof IdbStore && await this.store.pausedFor()) {
+      this.publish({ phase: 'paused' })
+      return
+    }
     for (const room of await this.store.listRooms()) await this.startRoom(room)
     this.publish({ phase: 'ready' })
 
@@ -157,7 +163,9 @@ export class AppController {
     void this.refreshStorageInfo()
   }
 
-  async shutdown() {
+  private async stopRooms() {
+    for (const timer of this.refreshTimers.values()) clearTimeout(timer)
+    this.refreshTimers.clear()
     window.removeEventListener('online', this.resumeAll)
     document.removeEventListener('visibilitychange', this.onVisibility)
     window.removeEventListener('pageshow', this.resumeAll)
@@ -165,6 +173,11 @@ export class AppController {
     this.mailboxes.clear()
     await Promise.all([...this.engines.values()].map((e) => e.stop()))
     this.engines.clear()
+    this.views.clear()
+  }
+
+  async shutdown() {
+    await this.stopRooms()
     this.releaseLock?.()
     this.releaseLock = null
   }
@@ -311,6 +324,68 @@ export class AppController {
     this.self = { ...this.self, settings }
     await this.store.saveSelf(this.self)
     this.publish()
+  }
+
+  private transferStore(phase: Phase) {
+    if (!(this.store instanceof IdbStore) || this.snap.phase !== phase)
+      throw Error('Chat transfers require an active tab and local storage.')
+    return this.store
+  }
+
+  async pairingCode() {
+    const db = this.transferStore('ready')
+    if (this.engines.size) throw Error('This app already has rooms.')
+    return (await db.receiver()).code
+  }
+
+  async pauseForMove(code: string) {
+    try { await receiverKey(code) }
+    catch { throw Error('Paste the complete pairing code from your empty app.') }
+    const db = this.transferStore('ready')
+    if (!this.engines.size) throw Error('There are no rooms to move.')
+    this.publish({ phase: 'loading' })
+    try {
+      // Keep the Web Lock while draining pending writes and freezing this copy.
+      await this.stopRooms()
+      this.transferStore('loading')
+      await db.pauseFor(code)
+      this.publish({ phase: 'paused' })
+    } catch {
+      this.publish({ phase: 'error', error: 'Could not pause this browser. Reload to try again.' })
+    }
+  }
+
+  async moveFile() {
+    const db = this.transferStore('paused')
+    const code = await db.pausedFor()
+    if (!code) throw Error('The transfer is no longer active.')
+    return makeTransfer(await db.exportChats(), code)
+  }
+
+  async cancelMove() {
+    await this.transferStore('paused').cancelMove()
+    this.reloadHome()
+  }
+
+  async receiveChats(file: File) {
+    const db = this.transferStore('ready')
+    if (this.engines.size) throw Error('This app already has rooms.')
+    const receiver = await db.receiver()
+    const data = await readTransfer(file, receiver)
+    this.transferStore('ready')
+    if (this.engines.size) throw Error('This app already has rooms.')
+    this.publish({ phase: 'loading' })
+    try {
+      await db.installChats(receiver.code, data)
+      this.reloadHome()
+    } catch {
+      this.publish({ phase: 'error', error: 'Could not install chats. Check free space and retry with the same file.' })
+    }
+  }
+
+  private reloadHome() {
+    history.replaceState(null, '', location.pathname + location.search + '#/')
+    location.reload()
   }
 
   exportIdentity(): string {

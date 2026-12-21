@@ -8,6 +8,22 @@ quick collaboration. Chat, share snaps and play without exchanging phone numbers
 For a short-lived conversation, delete your local copy when you're done. Rooms don't expire automatically.
 Other members keep their copies, and anyone with the link can join and sync the available history.
 
+### Keep your chats when installing Sotto
+
+If your chats already appear in the installed app, continue there. Otherwise, **before opening
+an invite in the empty app**, move the browser identity so the room still sees the same person.
+
+1. In the installed app, tap **Bring chats from browser** and copy the pairing code.
+2. In the original browser, open **Settings → Move chats to installed app**. Paste the code,
+   tap **Pause browser and prepare file** and save the encrypted file to local storage.
+3. Back in the installed app, choose that file and tap **Import chats** within 30 minutes.
+   Check your chats and safety code, delete the file and leave the browser paused.
+
+This moves all rooms together, including game history and pending messages. The file limit is
+64 MiB. Sotto doesn't upload the file. Only use your own code and file. If the file expires,
+prepare a fresh one from the paused browser. Cancel only if you haven't imported, and delete
+any saved files before resuming. A transfer can't merge two profiles or undo a duplicate join.
+
 ### Share a snap
 
 Tap the camera beside the message box or open **Snaps**. Take or choose a photo, draw on it,

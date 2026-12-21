@@ -5,6 +5,7 @@ import { useController, useSnapshot } from './context'
 import { navigate, useRoute } from './router'
 import { Button, Spinner } from './components/common'
 
+import { PausedMove } from './components/MoveChats'
 import { HomeScreen } from './screens/HomeScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 
@@ -20,11 +21,12 @@ export function App() {
   // Invite links: import once, then replace the history entry so the secret
   // doesn't stay in browser history or get re-shared from the address bar.
   useEffect(() => {
-    if (snap.phase !== 'ready') return
+    if (snap.phase !== 'ready' && snap.phase !== 'paused') return
     const handle = () => {
       if (!location.hash.startsWith('#join=')) return
       const invite = parseInviteHash(location.hash)
       history.replaceState(null, '', location.pathname + location.search + '#/')
+      if (snap.phase === 'paused') return
       if (!invite) {
         setJoinError('That invite link is incomplete or damaged. Ask for a new one.')
         window.dispatchEvent(new HashChangeEvent('hashchange'))
@@ -40,6 +42,7 @@ export function App() {
     return () => window.removeEventListener('hashchange', handle)
   }, [snap.phase, controller])
 
+  if (snap.phase === 'paused') return <PausedMove />
   if (snap.phase === 'loading') return <Centered><Spinner size={28} /></Centered>
   if (snap.phase === 'error')
     return (

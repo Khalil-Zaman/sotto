@@ -391,3 +391,32 @@ export function relayResponse(raw: unknown) {
 export function matchesUpload(x: unknown, hash: string, size: number) {
   return isObj(x) && x.sha256 === hash && x.size === size
 }
+
+// Local transfer containers are untrusted even after decryption. Live event
+// bodies are rebuilt from their signed envelopes, never from exported JSON.
+export function isChatTransfer(v: unknown): v is import('../storage/types').ChatTransfer & { v: 1; created: number } {
+  if (!isObj(v) || v.v !== 1 || !isInt(v.created) || !isObj(v.self)) return false
+  const self = v.self
+  if (!isObj(self.identity) || !isPub(self.identity.publicKey) || !isB64u(self.identity.secretKey, 32) ||
+      !validBody('profile', self.profile) || !isInt(self.createdAt) || !isObj(self.settings) ||
+      typeof self.settings.readReceipts !== 'boolean') return false
+  if (!Array.isArray(v.clocks) || !v.clocks.every(c => isObj(c) &&
+      isRoomId(c.room) && isInt(c.seq) && isInt(c.lamport))) return false
+  if (!Array.isArray(v.rooms) || !v.rooms.length || !v.rooms.every(r => isObj(r) &&
+      isRoomId(r.id) && isB64u(r.secret, 32) && isInt(r.createdAt) && isInt(r.lastActivity) &&
+      isInt(r.seq) && isInt(r.lamport) && isInt(r.lastReadAt) &&
+      (r.inviteTitle === undefined || isStr(r.inviteTitle, LIMITS.roomTitleChars)) &&
+      (r.inviterName === undefined || isStr(r.inviterName, LIMITS.displayNameChars)) &&
+      (r.inboxKeys === undefined || (Array.isArray(r.inboxKeys) && r.inboxKeys.every(k =>
+        isObj(k) && isPub(k.pub) && isB64u(k.secret, 32) && isInt(k.created)))) &&
+      (r.openedDirect === undefined || (Array.isArray(r.openedDirect) && r.openedDirect.every(o =>
+        isObj(o) && isEventId(o.id) && isPub(o.by) && (o.exp === undefined || isInt(o.exp))))) &&
+      (r.mailbox === undefined || (isObj(r.mailbox) && isStr(r.mailbox.provider, 2048) && isInt(r.mailbox.after))) &&
+      (r.deletions === undefined || (Array.isArray(r.deletions) && r.deletions.every(d =>
+        isObj(d) && hex(d.hash, 64) && isB64u(d.seed, 32) && isInt(d.until)))))) return false
+  return Array.isArray(v.events) && v.events.every(e => isObj(e) && isEventId(e.id) && isRoomId(e.room) &&
+    isPub(e.from) && isInt(e.seq, 1) && isInt(e.lamport, 1) && isInt(e.ts) && isInt(e.receivedAt) &&
+    EVENT_TYPES.some(type => e.type === type) && (e.exp === undefined || isInt(e.exp)) &&
+    (e.acked === undefined || typeof e.acked === 'boolean') && (e.queuedUntil === undefined || isInt(e.queuedUntil)) &&
+    e.inner === undefined && (e.gone === true ? e.sealed === undefined : e.gone === undefined && isSealedEvent(e.sealed)))
+}

@@ -4,7 +4,7 @@ Three kinds of evidence, kept separate on purpose. Nothing here claims more than
 
 ## 1. Simulated (Vitest, Node, in-memory network)
 
-`npm test` runs 116 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
+`npm test` runs 121 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
 shuffle delivery order and block specific peer pairs.
 
 | Area | What's proven | File |
@@ -32,6 +32,7 @@ shuffle delivery order and block specific peer pairs.
 | Expiry | expired messages are removed, are not re-imported from a stale peer, and never reach a new peer | `messaging/engine.test.ts` |
 | Media | v1 compatibility, strict v2 validation, byte-limited batches, direct relay through an offline recipient’s peer and expiry | `messaging/media.test.ts` |
 | Mailbox | packet authentication, tamper rejection, size and URL bounds, duplicates and relay vs. peer evidence | `messaging/mailbox.test.ts` |
+| Chat transfer | encryption, expiry, event verification, clocks and rollback | `app/transfer.test.ts` |
 | Storage | the same contract tests against MemoryStore and IndexedDB (fake-indexeddb) | `storage/store.test.ts` |
 
 ## 2. Automated browser tests (Playwright, real Chromium, real WebRTC)
@@ -39,7 +40,7 @@ shuffle delivery order and block specific peer pairs.
 `npm run e2e` builds the production bundle and serves it next to a local Nostr relay
 (`tools/dev-relay.mjs`). STUN is off, so peers connect over host candidates on one machine. Each
 person is an isolated browser context with its own IndexedDB. Every test runs twice: at a 1280×800
-desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 38 tests.
+desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 42 tests.
 
 | Test | Covers |
 | --- | --- |
@@ -49,6 +50,7 @@ desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 38 
 | consent and retry | history before opt-in stays local, reconnect drains the queue, disabling persists across reload |
 | offline queue | message sent alone stays pending through a page reload, then flushes when a peer joins |
 | persistence | history survives reload; damaged invite links are refused with a clear message |
+| chat transfer | separate storage, same safety code and two members, pending delivery, reload and cancellation |
 | static build | CSP meta present and strict; manifest installable; service worker served |
 | cards | three isolated profiles join, deal and play all three games, then verify the hand survives reload |
 | room games | Noughts and Crosses and Four in a Row, reload and rematch |
@@ -71,6 +73,7 @@ None of the following has been verified. Each needs a person with the devices:
 - [ ] iPhone Safari (browser and installed to Home Screen) ↔ any other device
 - [ ] Two phones on different mobile networks (carrier NAT, where failures without TURN are expected)
 - [ ] App backgrounded and foregrounded on iOS and Android: reconnect and sync on resume
+- [ ] Move a chat from Safari to an empty Home Screen app via Files. Check the safety code, two members and replies after reopening both apps. If storage is shared, verify the chats appear automatically.
 - [ ] Install as a PWA on Android and iOS; offline launch of the app shell; update prompt
 - [ ] Firefox desktop and Android
 - [ ] Storage persistence prompts and behaviour per browser

@@ -6,6 +6,7 @@ import { goBack } from '../router'
 import { getTheme, setTheme, type Theme } from '../theme'
 import { Avatar, Button, IconButton, Section, Sheet, Toggle, TopBar } from '../components/common'
 import { BackIcon, ChevronRight } from '../components/icons'
+import { MoveChats } from '../components/MoveChats'
 import { ProfileSheet } from '../components/sheets'
 
 export function SettingsScreen() {
@@ -47,6 +48,13 @@ export function SettingsScreen() {
               </span>
               <ChevronRight size={20} className="text-slate-400" />
             </button>
+          </Section>
+
+          <Section title="Installed app">
+            <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
+              <p>If the installed app shows your rooms, you’re all set. If it opens empty, move your chats before using another invite.</p>
+              <MoveChats />
+            </div>
           </Section>
 
           <Section title="Privacy">

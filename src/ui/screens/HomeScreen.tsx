@@ -5,6 +5,7 @@ import { formatListTime } from '../format'
 import { navigate, requestInviteSheet } from '../router'
 import { Avatar, Button, GroupAvatar, TopBar } from '../components/common'
 import { ClockIcon, DoubleCheckIcon, GearIcon, LockIcon, PlusIcon } from '../components/icons'
+import { MoveChats } from '../components/MoveChats'
 import { NewChatSheet } from '../components/sheets'
 
 export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
@@ -137,6 +138,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
       <Button onClick={onCreate} className="w-full">
         <PlusIcon size={20} /> Start a room
       </Button>
+      <div className="mt-3 w-full"><MoveChats /></div>
       <p className="mt-6 flex items-start gap-2 text-left text-xs text-slate-500 dark:text-slate-400">
         <LockIcon size={14} className="mt-0.5 shrink-0" />
         Messages only travel when people are online. If everyone who has a message is offline, it waits

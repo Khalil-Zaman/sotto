@@ -110,3 +110,10 @@ export interface Store {
   findBySenderSeq(roomId: string, from: string, seq: number): Promise<StoredEvent | undefined>
   markAcked(ids: string[]): Promise<string[]>
 }
+
+export interface ChatTransfer {
+  self: SelfRecord
+  rooms: RoomRecord[]
+  events: StoredEvent[]
+  clocks: (RoomClock & { room: string })[]
+}

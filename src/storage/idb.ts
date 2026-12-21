@@ -1,7 +1,9 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import type { RoomClock, RoomRecord, SelfRecord, Store, StoredEvent } from './types'
+import { newReceiver, type Receiver } from '../crypto/transfer'
+import type { ChatTransfer, RoomClock, RoomRecord, SelfRecord, Store, StoredEvent } from './types'
 
 interface SottoDB extends DBSchema {
+  transfer: { key: string; value: Receiver | string }
   clocks: { key: [string, string]; value: RoomClock }
   self: { key: string; value: SelfRecord }
   rooms: { key: string; value: RoomRecord }
@@ -12,7 +14,7 @@ interface SottoDB extends DBSchema {
   }
 }
 
-const DB_VERSION = 2
+const DB_VERSION = 3
 
 export class IdbStore implements Store {
   private constructor(private db: IDBPDatabase<SottoDB>) {}
@@ -20,6 +22,8 @@ export class IdbStore implements Store {
   static async open(name = 'sotto'): Promise<IdbStore> {
     const db = await openDB<SottoDB>(name, DB_VERSION, {
       upgrade(db, oldVersion) {
+        db.createObjectStore('transfer')
+        if (oldVersion >= 2) return
         db.createObjectStore('clocks')
         if (oldVersion >= 1) return
         db.createObjectStore('self')
@@ -34,6 +38,74 @@ export class IdbStore implements Store {
 
   close() {
     this.db.close()
+  }
+
+  async receiver() {
+    const current = await this.db.get('transfer', 'receiver')
+    if (current && typeof current !== 'string') return current
+    const receiver = await newReceiver()
+    await this.db.add('transfer', receiver, 'receiver')
+    return receiver
+  }
+
+  async pausedFor() {
+    const value = await this.db.get('transfer', 'paused')
+    return typeof value === 'string' ? value : undefined
+  }
+
+  async pauseFor(code: string) {
+    await this.db.add('transfer', code, 'paused')
+  }
+
+  async cancelMove() {
+    await this.db.delete('transfer', 'paused')
+  }
+
+  async exportChats(): Promise<ChatTransfer> {
+    const tx = this.db.transaction(['self', 'rooms', 'events', 'clocks', 'transfer'])
+    if (!await tx.objectStore('transfer').get('paused')) throw Error('Pause this browser first.')
+    const self = await tx.objectStore('self').get('self')
+    if (!self) throw Error('Missing profile.')
+    const rooms = await tx.objectStore('rooms').getAll()
+    const events = await tx.objectStore('events').getAll()
+    const clocks: ChatTransfer['clocks'] = []
+    let cursor = await tx.objectStore('clocks').openCursor()
+    while (cursor) {
+      const [room, pub] = cursor.key
+      if (pub === self.identity.publicKey) clocks.push({ room, ...cursor.value })
+      cursor = await cursor.continue()
+    }
+    await tx.done
+    return { self, rooms, events, clocks }
+  }
+
+  // Consume the receiving key in the same transaction that installs the
+  // identity and history. Disk-full errors leave the destination retryable.
+  async installChats(code: string, data: ChatTransfer) {
+    const tx = this.db.transaction(['self', 'rooms', 'events', 'clocks', 'transfer'], 'readwrite')
+    try {
+      const pairing = tx.objectStore('transfer')
+      const receiver = await pairing.get('receiver')
+      if (!receiver || typeof receiver === 'string' || receiver.code !== code || await pairing.get('paused') ||
+          await tx.objectStore('rooms').count() || await tx.objectStore('events').count())
+        throw Error('Only the empty app that created this pairing code can receive chats.')
+      const clocks = tx.objectStore('clocks')
+      const pub = data.self.identity.publicKey
+      for (const { room, seq, lamport } of data.clocks) {
+        const old = await clocks.get([room, pub])
+        if (old && (old.seq > seq || old.lamport > lamport)) throw Error('This device already has newer history.')
+        await clocks.put({ seq, lamport }, [room, pub])
+      }
+      await tx.objectStore('self').put(data.self, 'self')
+      for (const room of data.rooms) await tx.objectStore('rooms').add(room)
+      for (const event of data.events) await tx.objectStore('events').add(event)
+      await pairing.delete('receiver')
+      await tx.done
+    } catch (err) {
+      try { tx.abort() } catch { /* already aborted */ }
+      await tx.done.catch(() => undefined)
+      throw err
+    }
   }
 
   async loadSelf() {

@@ -46,6 +46,25 @@ than a public issue. Include steps to reproduce and the commit you tested.
 - **The dev relay (`tools/dev-relay.mjs`) doesn't verify Nostr signatures.** It's for local testing
   only and must never face the internet.
 
+## Moving chats to an empty installation
+
+The pairing code contains the receiver's public P-256 key. Its non-extractable private key
+stays in IndexedDB. The browser uses ephemeral ECDH and HKDF-SHA-256 with a random 12-byte
+salt to derive an AES-256-GCM file key. The salt doubles as the nonce for that single use.
+The derivation and authenticated data include `sotto/device-transfer/v1`. The file starts
+with the ephemeral public key and nonce. It contains the encrypted signing identity, rooms,
+history, pending messages, delivery settings and unexpired private snap inbox keys.
+
+Use only your own code and file. A substituted code could direct the transfer to another
+recipient. Anyone with the public code can produce a file for that receiver. Encryption
+doesn't authenticate the exporting browser. The app enforces a 30-minute import window,
+which doesn't erase saved files. Choose local storage to avoid a cloud-synced downloads folder.
+
+The old browser remains paused with its data on disk, including keys and content that would
+ordinarily expire while running. The two stores can't observe each other's state. Cancelling
+after import, or importing a saved file after cancellation, risks two active senders with
+the same identity and conflicting sequence numbers. Delete transfer files after use.
+
 ## Snaps and game threads
 
 All members can see game discussions, guesses, shared stories and room snaps. Card hands are hidden

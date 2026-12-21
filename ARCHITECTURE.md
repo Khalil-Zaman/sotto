@@ -24,7 +24,7 @@ protocol can be tested deterministically in Node with in-memory fakes.
 
 Each **device** has one Ed25519 keypair (via `@noble/curves`, so it behaves the same on every browser).
 The public key is the sender ID. The secret key never leaves the device except through an explicit
-backup the user downloads.
+identity backup or encrypted chat transfer.
 
 Each **room** is one random 32-byte secret. Everything else derives from it:
 
@@ -105,7 +105,7 @@ parts and opening receipts share a deadline. The engine replaces expired records
 
 Each device keeps random per-room X25519 inbox keys in its room record. It starts a new key daily,
 publishes it as a signed `inbox` event with `fs: true`, and deletes keys after eight days (seven days
-of relay retention plus a margin). Keys never leave the device: identity backups don't include them.
+of relay retention plus a margin). Identity backups omit these keys. An explicit chat move includes unexpired keys.
 
 Every payload uses a fresh ephemeral X25519 key and a fresh 32-byte content key K
 (see `crypto/direct.ts`):
@@ -294,6 +294,14 @@ invite secret or message contents. This only protects rejoins on the same browse
 data, restoring an identity elsewhere or deleting a room before this upgrade can lose those counters. The outbox is
 "own events without `acked`". A Web Lock keeps the engine running in one tab only, so sequence numbers
 can't collide.
+
+Version 3 adds a `transfer` store. An empty installation persists a receiving key pair.
+The source stops the room engines under its tab lock and records the destination code before
+taking a consistent snapshot. A paused browser skips engine startup on reload. The snapshot
+includes the current identity's clocks even for deleted rooms. Import validates records,
+derives room IDs and reconstructs live event bodies from verified envelopes. One transaction
+checks the receiving code and empty destination, installs the snapshot and consumes the key.
+Neither the room protocol nor invitation links carry transfer data.
 
 ## Extending
 
