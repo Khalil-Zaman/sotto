@@ -364,7 +364,12 @@ kind 4578 event has a fresh Schnorr signer, a hex topic tag t and an expiration 
 Content is base64url of a random 12-byte nonce and AES-GCM ciphertext including its tag. The
 encrypted JSON contains v=1, until in milliseconds, one signed sealed event and optionally a
 file reference. The deadline is capped by both the signed timestamp plus seven days and expiry.
-Filters request 500 events with a 60-second overlap after successful sync. Relay OK sets
+Up to five relays can be configured. Each packet is signed once and offered to all of them until each
+accepts it, and every relay is read. Relays return newest first and cap replies at their own limit, so
+the client asks for older pages until one adds nothing (at most 5,000 packets). After a clean sync it
+asks again from ten minutes back. A packet retried after 30 seconds is signed again, because readers
+select by signing time. An unreachable relay rests for 30 seconds, doubling to 15 minutes, while
+another works. Copies still owed to a relay are held in memory only. The first relay OK sets
 queuedUntil locally. It never sets acked or clears the direct outbox.
 
 For a snap, the file is the ordered JSON array of already sealed parts, encrypted in the same

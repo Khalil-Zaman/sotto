@@ -421,6 +421,7 @@ export function relayResponse(raw: unknown) {
     return { type: 'ok', id: msg[1], accepted: msg[2] } as const
   if (msg[1] !== 'mail') return
   if (msg[0] === 'EOSE') return { type: 'end' } as const
+  if (msg[0] === 'CLOSED') return { type: 'closed' } as const
   if (msg[0] === 'EVENT' && isRelayEvent(msg[2])) return { type: 'event', event: msg[2] } as const
 }
 

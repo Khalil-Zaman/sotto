@@ -136,6 +136,7 @@ in branch protection). AI-generated changes to these areas need the same human r
 
 Opt-in applies per browser and room. Other members can independently enable storage for their own
 outgoing activity, including replies and receipts. A stable opaque topic links packets for one room.
+Every configured relay receives a copy, so each added relay is one more operator who sees this.
 Nostr operators see client IPs, packet sizes, times and requested expirations. Blossom sees IPs,
 ciphertext sizes, hashes and access patterns. Operators can correlate uploads with downloads.
 The builds use explicit provider origins. No URL supplied by a peer or upload response is followed.

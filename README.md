@@ -156,7 +156,7 @@ Use `npm run dev:local` for a loopback demo with volatile storage. In production
 variables in `.env.local` or as GitHub Actions repository variables for the Pages workflow.
 
 ```dotenv
-VITE_MAILBOX_RELAY=wss://relay.example.org
+VITE_MAILBOX_RELAY=wss://relay.example.org,wss://relay.another.example
 VITE_BLOSSOM_ORIGIN=https://media.example.org
 ```
 
@@ -165,8 +165,8 @@ trailing slash. Leaving the relay unset hides the option. Omitting Blossom keeps
 Changing either provider requires a fresh opt-in. No Sotto account or Cloudflare storage is required.
 
 - The Nostr relay must accept regular kind 4578 events, filter by `#t`, retain history and return
-  NIP-01 OK and EOSE responses. Check rate limits, retention and provider terms. The client requests
-  up to 500 recent packets per poll. Busy rooms may need direct sync to fill older gaps.
+  NIP-01 OK and EOSE responses. Check rate limits, retention and provider terms. The client pages
+  through up to 5,000 stored packets. Use two or three independent relays, so one can be down.
 - Blossom must allow browser CORS from your site, signed PUT to /&lt;hash&gt; or /upload, public
   GET and signed DELETE by hash, Authorization and Content-Type headers, encrypted binary files
   up to 2.4 MB, and no redirects. Check storage costs and deletion policy.

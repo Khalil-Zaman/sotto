@@ -11,9 +11,11 @@ import { startRelay } from '../tools/dev-relay.mjs'
 const relayPort = Number(process.env.E2E_RELAY_PORT ?? 7791)
 const webPort = Number(process.env.E2E_WEB_PORT ?? 4180)
 const relay = await startRelay({ port: relayPort })
+// A second mailbox relay with a tiny page size, as some public relays have.
+const second = await startRelay({ port: 0, maxLimit: 5 })
 const env = {
   ...process.env,
-  VITE_MAILBOX_RELAY: relay.url, VITE_BLOSSOM_ORIGIN: await startBlossom(),
+  VITE_MAILBOX_RELAY: relay.url + ',' + second.url, VITE_BLOSSOM_ORIGIN: await startBlossom(),
   VITE_NOSTR_RELAYS: relay.url,
   VITE_NOSTR_REDUNDANCY: '1',
   VITE_STUN_URLS: '',
@@ -26,6 +28,7 @@ const preview = spawn('node', ['node_modules/vite/bin/vite.js', 'preview', '--ou
 const stop = async () => {
   preview.kill()
   await relay.close()
+  await second.close()
   process.exit(0)
 }
 process.on('SIGINT', stop)

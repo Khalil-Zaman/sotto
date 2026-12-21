@@ -4,7 +4,7 @@ Three kinds of evidence, kept separate on purpose. Nothing here claims more than
 
 ## 1. Simulated (Vitest, Node, in-memory network)
 
-`npm test` runs 132 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
+`npm test` runs 137 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
 shuffle delivery order and block specific peer pairs.
 
 | Area | What's proven | File |
@@ -32,6 +32,7 @@ shuffle delivery order and block specific peer pairs.
 | Expiry | expired messages are removed, are not re-imported from a stale peer, and never reach a new peer | `messaging/engine.test.ts` |
 | Media | v1 compatibility, strict v2 validation, byte-limited batches, direct relay through an offline recipient’s peer and expiry | `messaging/media.test.ts` |
 | Mailbox | packet authentication, tamper rejection, size and URL bounds, duplicates and relay vs. peer evidence | `messaging/mailbox.test.ts` |
+| Several relays | paging past a relay's cap, one relay down, refilling it later, no double delivery, re-signed late retries, against local relays over WebSockets | `app/mailbox.test.ts` |
 | Device identities | primary key continuity, certificate scope, legacy fallback, downgrade, offline support and forged capability rejection | `messaging/devices.test.ts` |
 | Reliability | implausible clock jumps, restored identity numbering, expired events and long history, inactive members | `messaging/reliability.test.ts` |
 | Chat transfer | encryption, expiry, event verification, clocks and rollback | `app/transfer.test.ts` |
@@ -83,6 +84,19 @@ None of the following has been verified. Each needs a person with the devices:
 - [ ] Firefox desktop and Android
 - [ ] Storage persistence prompts and behaviour per browser
 - [ ] Screen reader pass (VoiceOver, TalkBack)
+
+### Public mailbox relays, 21 December 2026
+
+Run from one desktop in the UK with random data that expired after an hour.
+
+- 35 relays probed with 13 packets of kind 4578, the largest about 16 KB. 22 accepted and returned all
+  13. The rest were down, blocked the writes, or limited rate or size.
+- `nos.lol`, `relay.primal.net` and `offchain.pub` still returned all 13 after four minutes.
+- A production build using those three relays, in desktop Chromium: one browser sent five messages and
+  closed, then a second browser opened and received all five.
+
+Not shown: retention over hours or days, behaviour in busy rooms, or anything on a phone. No media
+server was tested.
 
 ### How to run the physical checklist
 

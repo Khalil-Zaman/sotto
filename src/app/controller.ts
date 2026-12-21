@@ -193,7 +193,7 @@ export class AppController {
 
   resumeAll = () => {
     for (const e of this.engines.values()) e.resume()
-    for (const box of this.mailboxes.values()) box.wake()
+    for (const box of this.mailboxes.values()) box.resume()
   }
 
   // -------------------------------------------------------------- rooms

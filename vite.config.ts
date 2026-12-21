@@ -1,5 +1,5 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
-import { providerOrigin } from './src/network/providers.ts'
+import { providerOrigin, relayOrigins } from './src/network/providers.ts'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -14,10 +14,10 @@ function csp(env: Record<string, string>): Plugin {
     .map((s) => s.trim())
     .filter(Boolean)
   const connect = relays.length ? ["'self'", ...relays] : ["'self'", 'wss:']
-  const mailbox = providerOrigin(env.VITE_MAILBOX_RELAY, 'wss:')
+  const mailbox = relayOrigins(env.VITE_MAILBOX_RELAY)
   const blossom = providerOrigin(env.VITE_BLOSSOM_ORIGIN, 'https:')
-  if (mailbox) connect.push(mailbox)
-  if (mailbox && blossom) connect.push(blossom)
+  connect.push(...mailbox)
+  if (mailbox.length && blossom) connect.push(blossom)
   const policy = [
     "default-src 'self'",
     "script-src 'self'",

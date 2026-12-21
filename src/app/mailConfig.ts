@@ -1,6 +1,7 @@
-import { providerOrigin } from '../network/providers'
+import { providerOrigin, relayOrigins } from '../network/providers'
 
-export const relay = providerOrigin(import.meta.env.VITE_MAILBOX_RELAY, 'wss:')
+export const relays = relayOrigins(import.meta.env.VITE_MAILBOX_RELAY)
 export const media = providerOrigin(import.meta.env.VITE_BLOSSOM_ORIGIN, 'https:')
-export const provider = relay ? JSON.stringify([relay, media]) : undefined
-export const destinations = [relay, media].filter(Boolean).join(' · ')
+/** Consent is stored against this exact set, so changing a provider asks again. */
+export const provider = relays.length ? JSON.stringify([relays.join(','), media]) : undefined
+export const destinations = [...relays, media].filter(Boolean).join(' · ')

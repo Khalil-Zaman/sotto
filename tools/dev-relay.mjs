@@ -12,7 +12,7 @@
  */
 import { WebSocketServer } from 'ws'
 
-export function startRelay({ port = 7777, host = '127.0.0.1', log = false } = {}) {
+export function startRelay({ port = 7777, host = '127.0.0.1', log = false, maxLimit = 500 } = {}) {
   const stored = []
   const subs = new Map() // ws -> Map<subId, filters[]>
 
@@ -63,7 +63,10 @@ export function startRelay({ port = 7777, host = '127.0.0.1', log = false } = {}
       } else if (type === 'REQ') {
         const [subId, ...filters] = rest
         subs.get(ws)?.set(subId, filters)
-        for (const ev of stored) if (filters.some((f) => matches(f, ev))) ws.send(JSON.stringify(['EVENT', subId, ev]))
+        // Like real relays: newest first, never more than the relay's own cap per filter.
+        const reply = new Set(filters.flatMap((f) => stored.filter((ev) => matches(f, ev))
+          .sort((a, b) => b.created_at - a.created_at).slice(0, Math.min(f.limit ?? maxLimit, maxLimit))))
+        for (const ev of reply) ws.send(JSON.stringify(['EVENT', subId, ev]))
         ws.send(JSON.stringify(['EOSE', subId]))
       } else if (type === 'CLOSE') {
         subs.get(ws)?.delete(rest[0])
@@ -71,7 +74,7 @@ export function startRelay({ port = 7777, host = '127.0.0.1', log = false } = {}
     })
   })
   return new Promise((resolve) => {
-    wss.on('listening', () => resolve({ url: `ws://${host}:${port}`, close: () => new Promise((r) => wss.close(r)) }))
+    wss.on('listening', () => resolve({ url: `ws://${host}:${wss.address().port}`, stored, close: () => new Promise((r) => wss.close(r)) }))
   })
 }
 

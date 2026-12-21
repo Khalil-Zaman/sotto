@@ -4,14 +4,24 @@ import { deriveRoomKeys } from '../crypto/room'
 import { openEvent } from '../crypto/seal'
 import type { RoomEngine } from '../messaging/engine'
 import { Blossom } from '../network/blossom'
-import { relay, media, provider } from './mailConfig'
+import { relays, media, provider } from './mailConfig'
 import { exchange, mailKind } from '../network/relay'
 import { isBundle, isMailPacket, LIMITS, type MailPacket, type RelayEvent, type SnapBody } from '../protocol/schema'
 import type { StoredEvent } from '../storage/types'
 
 const week = 7 * 86400000
 const seconds = (time: number) => String(Math.floor(time / 1000))
-type Post = { event: RelayEvent; until: number }
+type Post = {
+  content: string
+  until: number
+  event?: RelayEvent
+  /** relays that don't have it yet */
+  waiting: Set<string>
+  /** at least one relay has it, so the message shows as queued */
+  queued: boolean
+  refused: number
+}
+type Link = { url: string; since: number; failed: number; retry: number }
 
 export class Mailbox {
   private cancel = new AbortController()
@@ -19,7 +29,8 @@ export class Mailbox {
   private timer?: ReturnType<typeof setTimeout>
   private running = false
   private again = false
-  private since = 0
+  // Packets live at most a week, so nothing older is worth asking for.
+  private links: Link[] = relays.map(url => ({ url, since: Math.floor((Date.now() - week) / 1000) - 86400, failed: 0, retry: 0 }))
   private rotation = 0
   private lastScan = -1
   private seen = new Set<string>()
@@ -37,6 +48,12 @@ export class Mailbox {
     this.cancel.abort()
     clearTimeout(this.timer)
     this.posts.clear()
+  }
+
+  /** Back in the foreground or online: earlier failures say nothing about now. */
+  resume() {
+    for (const link of this.links) link.retry = link.failed = 0
+    this.wake()
   }
 
   wake = () => {
@@ -64,7 +81,7 @@ export class Mailbox {
 
   private async sync() {
     const room = this.engine.getRoom()
-    if (!relay || !room.mailbox || room.mailbox.provider !== provider) return false
+    if (!relays.length || !room.mailbox || room.mailbox.provider !== provider) return false
     const { tag, key } = await mailboxKeys(room.secret)
     const { encKey } = await deriveRoomKeys(room.secret)
     const now = Date.now()
@@ -92,7 +109,6 @@ export class Mailbox {
         if (job.until + week < now || await this.blossom?.remove(job)) await this.engine.trackDeletion(job, true)
       } catch { /* best effort, retry on the next poll */ }
     }
-    const batch = new Map<string, Post>()
     // Give messages and receipts priority over media, and bound uploads per cycle.
     const queue = pending.reverse().filter(e => (this.failures.get(e.id)?.retry ?? 0) <= now)
     if (queue.length < pending.length) ok = false
@@ -103,10 +119,9 @@ export class Mailbox {
       [...small, ...queue.filter(e => e.type === 'snap').slice(0, 2)]
     for (const e of selected) {
       this.cancel.signal.throwIfAborted()
+      if (this.posts.has(e.id)) continue
       try {
-        const post = this.posts.get(e.id) ?? await this.prepare(e, byId, tag, key)
-        this.posts.set(e.id, post)
-        batch.set(e.id, post)
+        this.posts.set(e.id, await this.prepare(e, byId, key))
         this.failures.delete(e.id)
       } catch {
         const count = (this.failures.get(e.id)?.count ?? 0) + 1
@@ -114,43 +129,92 @@ export class Mailbox {
         ok = false
       }
     }
-    const { incoming, accepted, complete } = await exchange(relay, tag,
-      [...batch.values()].map(p => p.event), this.cancel.signal, this.since)
-    if (!complete) ok = false
-    for (const [id, post] of batch) {
-      this.cancel.signal.throwIfAborted()
-      if (!accepted.has(post.event.id)) { ok = false; continue }
-      await this.engine.markQueued(id, post.until)
-      this.posts.delete(id)
+    // A packet keeps its place until every relay has it, but one that is
+    // already queued somewhere may be dropped to bound memory.
+    for (const [id, post] of this.posts) {
+      if (this.posts.size <= 200) break
+      if (post.queued) this.posts.delete(id)
     }
+    // Rest failing relays while another works, so they can't slow each cycle.
+    const ready = this.links.filter(l => l.retry <= now)
+    const links = ready.length ? ready : this.links
+    // Readers ask for packets by signing time. Sign again before a late retry,
+    // or anyone who polled in between would never request it. Sign once here,
+    // not per relay, so every relay holds the same packet.
+    for (const post of this.posts.values()) {
+      if (links.some(l => post.waiting.has(l.url)) && (!post.event || post.event.created_at < now / 1000 - 30))
+        post.event = await signRelay(mailKind, [['t', tag], ['expiration', seconds(post.until)]], post.content)
+    }
+    const results = await Promise.all(links.map(async link => {
+      try {
+        const done = await this.visit(link, tag, key, encKey, now)
+        link.failed = 0
+        link.retry = 0
+        return done
+      } catch {
+        this.cancel.signal.throwIfAborted()
+        link.retry = now + Math.min(900000, 30000 * 2 ** link.failed++)
+        return undefined
+      }
+    }))
+    if (results.every(r => !r)) {
+      this.rotation++
+      throw Error('Relay unavailable')
+    }
+    if (!results.some(r => r?.clean)) ok = false
+    // The post is gone once every relay has it, and marked once any relay does.
+    if (selected.some(e => this.posts.get(e.id)?.queued === false)) ok = false
     if (ok && pending.length === selected.length) this.lastScan = room.seq
     this.rotation = ok ? 0 : this.rotation + 1
-    if (queue.length > selected.length && accepted.size) this.again = true
+    if (queue.length > selected.length && results.some(r => r?.sent)) this.again = true
+    return ok
+  }
+
+  /** One session with one relay. Throws if it was unreachable. */
+  private async visit(link: Link, tag: string, key: Uint8Array, encKey: CryptoKey, now: number) {
+    const outgoing = [...this.posts].filter(([, p]) => p.waiting.has(link.url)).slice(0, 40)
+    const events = outgoing.map(([, p]) => p.event!)
+    const { incoming, accepted, complete } = await exchange(link.url, tag, events, this.cancel.signal, link.since)
+    for (const [i, [id, post]] of outgoing.entries()) {
+      this.cancel.signal.throwIfAborted()
+      if (accepted.has(events[i]!.id)) {
+        post.waiting.delete(link.url)
+        if (!post.queued) {
+          post.queued = true
+          await this.engine.markQueued(id, post.until)
+        }
+      } else post.refused++
+      // Stop offering a packet one relay keeps refusing once another holds it.
+      if (!post.waiting.size || (post.queued && post.refused >= 5)) this.posts.delete(id)
+    }
+    let clean = complete
+    let paused = false
     let downloads = 0
     const deadline = Date.now() + 12000
     for (const event of incoming) {
       this.cancel.signal.throwIfAborted()
       if (this.seen.has(event.id)) continue
+      if (downloads >= 8 || Date.now() > deadline) {
+        this.again = paused = true
+        break
+      }
+      // Claim it first: the same packet arrives from the other relays too.
+      if (this.seen.size >= 10000) this.seen.clear()
+      this.seen.add(event.id)
       try {
-        const downloaded = await this.receive(event, tag, key, encKey)
-        if (downloaded) downloads++
-        if (this.seen.size >= 2000) this.seen.clear()
-        this.seen.add(event.id)
-        if (downloads >= 8 || Date.now() > deadline) {
-          this.again = true
-          return ok
-        }
+        if (await this.receive(event, tag, key, encKey)) downloads++
       } catch {
-        ok = false
-        if (Date.now() > deadline) break
+        this.seen.delete(event.id)
+        clean = false
       }
     }
-    // Keep a short overlap for clock skew. Retry failed downloads on the next poll.
-    if (ok) this.since = Math.max(0, Math.floor(now / 1000) - 60)
-    return ok
+    // Overlap allows for clock differences between phones. Until everything
+    // is read, ask for the same range again.
+    if (clean && !paused) link.since = Math.max(link.since, Math.floor(now / 1000) - 600)
+    return { clean, sent: accepted.size > 0 }
   }
 
-  private async prepare(e: StoredEvent, byId: Map<string, StoredEvent>, tag: string, key: Uint8Array) {
+  private async prepare(e: StoredEvent, byId: Map<string, StoredEvent>, key: Uint8Array): Promise<Post> {
     const until = Math.min(e.exp ?? Infinity, e.ts + week)
     const packet: MailPacket = { v: 1, until, event: e.sealed! }
     if (e.type === 'snap') {
@@ -161,8 +225,7 @@ export class Mailbox {
       })
       packet.file = await this.blossom!.upload(parts, until, job => this.engine.trackDeletion(job))
     }
-    const event = await signRelay(mailKind, [['t', tag], ['expiration', seconds(until)]], toB64u(await pack(packet, key)))
-    return { event, until }
+    return { content: toB64u(await pack(packet, key)), until, waiting: new Set(relays), queued: false, refused: 0 }
   }
 
   private async receive(e: RelayEvent, tag: string, key: Uint8Array, encKey: CryptoKey) {

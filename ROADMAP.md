@@ -9,7 +9,7 @@ No new games or snap features until this section is done.
 
 1. **Reliability fixes.** Bounded clocks, safe restore from a backup and inactive members. Done.
 2. **Mailbox on several relays.** Publish to and read from two or three independent relays, and page
-   past the 500-packet limit.
+   past the 500-packet limit. Done.
 3. **Turn offline delivery on.** Choose providers, set the build variables on the live deployment and
    offer the setting when a room is created. The live build has no provider configured today.
 4. **Real devices.** Work through the physical checklist in docs/TESTING.md for a week, on two phones
