@@ -42,6 +42,10 @@ export const LIMITS = {
   eventsPerRoom: 20_000,
   /** Reject events claiming to be from further in the future than this. */
   futureSkewMs: 60 * 60 * 1000,
+  /** Reject events whose Lamport clock leaps further than this past ours. */
+  lamportJump: 2 ** 40,
+  /** Largest gap a peer's summary may claim in a restored identity's own numbering. */
+  seqJump: 1_000_000,
 } as const
 
 export type EventType = 'chat' | 'reaction' | 'receipt' | 'profile' | 'room' | 'part' | 'snap' | 'opened' | 'thread' | 'inbox'
@@ -447,6 +451,8 @@ export function isChatTransfer(v: unknown): v is import('../storage/types').Chat
         isObj(k) && isPub(k.pub) && isB64u(k.secret, 32) && isInt(k.created)))) &&
       (r.openedDirect === undefined || (Array.isArray(r.openedDirect) && r.openedDirect.every(o =>
         isObj(o) && isEventId(o.id) && isPub(o.by) && (o.exp === undefined || isInt(o.exp))))) &&
+      (r.recovering === undefined || r.recovering === 'syncing' || r.recovering === 'done') &&
+      (r.inactive === undefined || (isObj(r.inactive) && Object.entries(r.inactive).every(([k, t]) => isPub(k) && isInt(t)))) &&
       (r.mailbox === undefined || (isObj(r.mailbox) && isStr(r.mailbox.provider, 2048) && isInt(r.mailbox.after))) &&
       (r.deletions === undefined || (Array.isArray(r.deletions) && r.deletions.every(d =>
         isObj(d) && hex(d.hash, 64) && isB64u(d.seed, 32) && isInt(d.until)))))) return false

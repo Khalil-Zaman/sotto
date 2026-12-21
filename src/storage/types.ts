@@ -21,6 +21,8 @@ export interface SelfRecord {
   profile: Profile
   settings: Settings
   createdAt: number
+  /** Identity came from a backup, so rooms joined by link may already hold our events. */
+  restored?: true
 }
 
 export interface Deletion {
@@ -34,6 +36,13 @@ export interface RoomRecord {
   deviceSupport?: { peer: string; hello: DeviceHello }[]
   mailbox?: { provider: string; after: number }
   deletions?: Deletion[]
+  /**
+   * Set when a restored identity joins a room. 'syncing' blocks sending until a
+   * member has told us which sequence numbers we already used.
+   */
+  recovering?: 'syncing' | 'done'
+  /** Members this device stopped waiting for, with the time it did. Never shared. */
+  inactive?: Record<string, number>
   id: string
   /** the room secret from the invite fragment (base64url) */
   secret: string

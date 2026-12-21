@@ -277,6 +277,8 @@ export class AppController {
     const roomId = await roomIdFromSecret(invite.secret)
     if (this.engines.has(roomId)) return roomId
     const room = await this.newRoomRecord(invite.secret)
+    // A saved clock means this device already knows its own numbering here.
+    if (this.self.restored && !(await this.store.clock(roomId, this.self.identity.publicKey))?.seq) room.recovering = 'syncing'
     if (invite.title) room.inviteTitle = invite.title
     if (invite.inviterName) room.inviterName = invite.inviterName
     await this.store.putRoom(room)
@@ -318,7 +320,7 @@ export class AppController {
     this.self = { ...this.self, profile }
     await this.store.saveSelf(this.self)
     this.publish({ isNewUser: false })
-    await Promise.all([...this.engines.values()].map((e) => e.publishProfile()))
+    await Promise.all([...this.engines.values()].filter((e) => !e.recovering).map((e) => e.publishProfile()))
   }
 
   dismissNewUser() {
@@ -412,7 +414,7 @@ export class AppController {
     const parsed = JSON.parse(backup) as { app?: string; secretKey?: string; profile?: Profile }
     if (parsed.app !== 'sotto' || typeof parsed.secretKey !== 'string') throw new Error('Not a Sotto backup.')
     const identity = identityFromSecret(parsed.secretKey)
-    this.self = { ...this.self, identity, personKey: identity.publicKey, profile: parsed.profile ?? this.self.profile }
+    this.self = { ...this.self, identity, personKey: identity.publicKey, restored: true, profile: parsed.profile ?? this.self.profile }
     await this.store.saveSelf(this.self)
     this.publish({ isNewUser: false })
   }

@@ -1,36 +1,63 @@
 # Roadmap
 
-In priority order. Each item should ship with tests and a note in TESTING.md saying how it was verified.
+In priority order, agreed December 2026. Each item should ship with tests and a note in TESTING.md
+saying how it was verified.
 
-## v0.1: prove it on real devices, round out messaging
+## 1. Messages arrive (now)
 
-1. **Physical-device verification** of the checklist in docs/TESTING.md, on public relays: Android
-   Chrome, iPhone Safari (browser and Home Screen), desktop, mobile-network NAT. Fix what breaks.
-2. **Connection diagnostics:** a "can't connect directly" state when relays are reachable but WebRTC
-   fails, with a plain explanation.
-3. **Media reliability**. Prioritise text during large transfers, clean up interrupted uploads and
-   verify audio and video formats on real devices.
-4. **Disappearing messages**. Extend snap expiry controls to ordinary text.
-5. **QR invite codes** for in-person sharing (a camera scan instead of pasting a link).
-6. **Local search, mute, archive.**
+No new games or snap features until this section is done.
 
-## v0.2: reach and reliability
+1. **Reliability fixes.** Bounded clocks, safe restore from a backup and inactive members. Done.
+2. **Mailbox on several relays.** Publish to and read from two or three independent relays, and page
+   past the 500-packet limit.
+3. **Turn offline delivery on.** Choose providers, set the build variables on the live deployment and
+   offer the setting when a room is created. The live build has no provider configured today.
+4. **Real devices.** Work through the physical checklist in docs/TESTING.md for a week, on two phones
+   over mobile data. Add TURN if connections fail, and a clear "can't connect directly" state.
+5. **Web Push**, strictly opt-in, through a small replaceable forwarding service that stores nothing.
+   This ends "no servers": update README, SECURITY.md and the rule in AGENTS.md in the same change.
+   On iPhone it needs Sotto on the Home Screen.
 
-7. **Mailbox interoperability.** Exercise optional Nostr and Blossom delivery on independent
-   providers, add pagination and test retention and rate limits in busy rooms.
-8. **Optional TURN**, configured by deployers (already supported in config), plus docs for a cheap
-   self-hosted coturn.
-9. **Larger rooms:** Trystero `scale()` for multi-hop gossip beyond about 10 to 15 people.
-10. **Web Push** through an optional, replaceable push relay (requires a server; strictly opt-in).
+## 2. One person, several devices
 
-## v0.3: stronger security
+Write `docs/LINKED_DEVICES.md` and have a person review it before any more protocol code. Items 7 to
+9 ship together. The person/device split and compatibility check are already in place.
 
-11. **Member removal and key rotation:** new room epoch keys distributed pairwise, so removed members
-    can't read new messages.
-12. **Forward secrecy:** evaluate MLS (RFC 9420) for groups.
-13. **Encrypted local storage** behind a passphrase or WebAuthn PRF.
-14. **Multi-device identity:** link devices to one identity with per-device subkeys.
-15. **Independent security review** before calling anything production-grade.
+6. **Design document:** certificates, revocation, private device room, history transfer.
+7. **Linking by QR code** with history transfer and an optional recovery phrase.
+8. **Device list and disconnecting.**
+9. **Per-person** receipts, read state, game seats, presence and snap openings.
+10. **Browser to installed app** as a linked device, replacing the file transfer as the main route.
+
+Settled rules:
+
+- Only the original device, or one restored with the recovery phrase, can link or disconnect devices.
+- Recovery restores the person key. The new phone always creates its own device key, so two phones can
+  never share one set of sequence numbers.
+- A revocation names the last sequence number accepted from that device. Without it, a stolen device
+  can backdate messages. A revoked device key is never reused.
+- Existing users keep their current key and safety code.
+- Linked devices stay out of a room until every active member supports them. The app names who is missing.
+- Disconnecting says plainly that the device can still read the room until its keys change.
+
+## 3. Stronger rooms
+
+11. **Room key changes:** remove members, revoke devices fully and cancel old invite links.
+12. **Encrypted backup** of identity and room secrets on Nostr relays.
+13. **Passkeys**, only on a permanent address (see below).
+14. **Independent security review** before inviting people beyond friends.
+15. Evaluate MLS (RFC 9420), and encrypted local storage.
+
+## Later
+
+QR invites, disappearing text, search, mute, archive, larger rooms.
+
+## The web address
+
+Browser storage and passkeys belong to one exact address. `github.io` is fine while a few friends are
+testing. Move to a permanent address before passkeys, and ideally before inviting more people, because
+every user has to transfer their chats when it changes. Until then, treat every other GitHub Pages
+site on the same account as able to read Sotto's data, and don't host untrusted scripts there.
 
 ## Not planned
 

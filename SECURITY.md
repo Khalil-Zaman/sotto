@@ -15,7 +15,7 @@ than a public issue. Include steps to reproduce and the commit you tested.
 | Static host, Nostr relays, STUN servers reading messages | All messages are AES-256-GCM encrypted with a key that only exists in invite links and on members' devices. Signalling uses an independent password. Optional mailboxes hold encrypted packets and Blossom stores ciphertext. |
 | Someone without the link joining | They can't decrypt the encrypted signalling, so they can't connect, and they couldn't read or forge events anyway. |
 | A member impersonating another member | Every event is signed with the sender's Ed25519 key, and the signature is checked after decryption. Display names are not identity: compare **safety codes** (chat details) to verify a person. The UI flags two members with the same name. |
-| Tampering or replay in transit | AEAD plus content-addressed IDs. Duplicates are ignored. A second event with the same `(sender, seq)` is rejected (equivocation). Events dated over an hour in the future are rejected. |
+| Tampering or replay in transit | AEAD plus content-addressed IDs. Duplicates are ignored. A second event with the same `(sender, seq)` is rejected (equivocation). Events dated over an hour in the future, or whose logical clock leaps more than 2^40 past the receiver's, are rejected. |
 | Malicious peers sending junk | Strict schema validation with size limits on every frame and event, bounded batch sizes and per-room storage caps. Message text is rendered as text (React), links only for `http(s)`, with a strict Content Security Policy and no inline scripts. |
 | Invite secret leaking via the server or history | The secret is in the URL fragment (never sent to servers), removed from the address bar and history after import, and not logged. There's no analytics. |
 
@@ -37,6 +37,10 @@ than a public issue. Include steps to reproduce and the commit you tested.
   client, a screenshot or a backup can keep anything.
 - **Same identity on two devices.** Unsupported. Restoring a backup on a second device while the
   first is still active causes sequence conflicts, and the later conflicting events are rejected.
+  With the first device retired, a restored identity waits for another member before sending, learns
+  the sequence numbers it already used, then continues from there. If that member never received its
+  latest events, those numbers can still collide. Peers' claims are unsigned and capped at a skip of
+  one million, so a lying member can leave gaps but can't exhaust the numbering.
 - **Supply chain.** Users run whatever JavaScript the host serves. A compromised host, CDN or npm
   dependency could ship code that leaks keys. Pin and review dependencies (see
   [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)), self-host if you can, and treat hosting credentials

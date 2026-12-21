@@ -153,7 +153,11 @@ export function ChatScreen({ roomId }: { roomId: string }) {
         empty={<EmptyChat room={room} status={status} onInvite={() => setInviteOpen(true)} />}
       />
 
+      {status?.recovering && <p role="status" className="border-t border-slate-900/5 bg-amber-50 px-4 py-2.5 text-center text-sm text-amber-900 dark:border-white/5 dark:bg-amber-500/10 dark:text-amber-200">
+        Identity restored. You can send once another member is online.
+      </p>}
       <Composer
+        disabled={status?.recovering ?? false}
         onCamera={() => { setPage({ create: 'once', replyTo: replyTo?.id }); setReplyTo(null) }}
         roomId={roomId}
         replyTo={replyTo}
@@ -455,6 +459,7 @@ function Ticks({ state }: { state: MessageView['state'] }) {
 // ------------------------------------------------------------------ composer
 
 function Composer({
+  disabled,
   onCamera,
   roomId,
   replyTo,
@@ -463,6 +468,7 @@ function Composer({
   onSend,
   onTyping,
 }: {
+  disabled: boolean
   roomId: string
   replyTo: MessageView | null
   membersByPub: Map<string, MemberView>
@@ -489,7 +495,7 @@ function Composer({
 
   const send = async () => {
     const value = text.trim()
-    if (!value) return
+    if (!value || disabled) return
     setText('')
     onTyping(false)
     await onSend(value)
@@ -555,7 +561,7 @@ function Composer({
         <button
           type="submit"
           aria-label="Send"
-          disabled={!text.trim()}
+          disabled={disabled || !text.trim()}
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-700 text-white transition enabled:active:scale-90 disabled:opacity-40 dark:bg-brand-600"
         >
           <SendIcon size={20} />
@@ -648,7 +654,7 @@ function MessageInfo({
         <Avatar emoji={m.emoji} color={m.color} size={32} />
         <span className="flex-1 text-[15px] text-slate-900 dark:text-slate-100">{m.name}</span>
         <span className={`text-sm ${read ? 'text-sky-600' : delivered ? 'text-slate-600 dark:text-slate-300' : 'text-slate-400'}`}>
-          {read ? 'Read' : delivered ? 'Delivered' : 'Not yet'}
+          {read ? 'Read' : delivered ? 'Delivered' : m.inactive ? 'Inactive' : 'Not yet'}
         </span>
       </li>
     )

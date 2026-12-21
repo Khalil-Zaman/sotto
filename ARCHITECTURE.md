@@ -215,6 +215,11 @@ so permanent gaps don't cause the same page to repeat. Disconnecting clears that
 
 **Ordering** in the UI is `(lamport, ts, id)`: causal where it can be, deterministic everywhere.
 
+**Restored identities:** a room joined by link after importing a backup starts with
+`recovering: 'syncing'`. Nothing is published until a peer has sent a summary and its history. The
+summary's entry for our own key gives the last sequence number used, including expired events. Then
+the profile and a new inbox key go out. A peer that has never seen our events can't supply it.
+
 **Expiry:** an event with `exp` in the past is stored as a **tombstone** (coordinates only). Tombstones
 count as held in summaries, so expired content can't come back from a stale peer, and a peer receiving
 an already-expired event stores only the tombstone.
@@ -229,12 +234,16 @@ still waiting to send are never pruned.
 | pending | persisted locally, awaiting transfer |
 | queued | a configured relay accepted the encrypted packet and its requested lifetime has not elapsed |
 | sent | at least one peer acked storing it (`ack`) |
-| delivered | a signed `receipt` from every other known member |
-| read | a signed read `receipt` from every other known member (read receipts can be turned off) |
+| delivered | a signed `receipt` from every other known member not marked inactive on this device |
+| read | the same, with a signed read `receipt` (read receipts can be turned off) |
 
 Receipts are ordinary signed, encrypted events, so they sync through other members too: Alice learns
 Bob got her message even if they're never online together. All of this is computed at read time in
 `messaging/view.ts`, which is a pure function, so arrival order doesn't matter.
+
+A member can be marked inactive in chat details. This is stored in the local room record and never
+sent. It ends when they come online or an event they wrote later arrives. Inactive members are also
+left out of the linked-device compatibility check. They keep the room key and can still read the room.
 
 ## Room games
 

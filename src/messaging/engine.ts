@@ -32,6 +32,7 @@ import {
   type Frame,
   type InnerEvent,
   type SealedEvent,
+  type Summary,
 } from '../protocol/schema'
 import type { RoomTransport, TransportFactory, TransportIssue } from '../network/transport'
 import type { OpenedDirect, RoomRecord, SelfRecord, Store, StoredEvent } from '../storage/types'
@@ -62,6 +63,8 @@ export interface EngineStatus {
   /** Signed device-identity capability. Absence is never treated as support. */
   deviceSupport: ReadonlySet<string>
   unidentifiedPeers: number
+  /** a restored identity is catching up and can't send yet */
+  recovering: boolean
   /** transport joined (relays reachable or at least attempted) */
   joined: boolean
   /** transport-level peers connected (verified or not) */
@@ -84,6 +87,8 @@ export interface EngineStats {
 }
 
 type Listener = () => void
+
+const RECOVERING = 'Your identity was restored. You can send once another member is online.'
 
 export class RoomEngine {
   readonly roomId: string
@@ -118,6 +123,12 @@ export class RoomEngine {
   private pendingDelivered = new Set<string>()
   private pendingCount = 0
 
+  /** Event batches still being stored, so recovery can wait for them. */
+  private ingesting = new Set<Promise<void>>()
+  /** Peers that told us, on this connection, which of our events they hold. */
+  private summarised = new Set<string>()
+  private recoveryMark = new Map<string, number>()
+
   readonly stats: EngineStats = { received: 0, stored: 0, duplicates: 0, rejected: {}, forwarded: 0 }
 
   private constructor(
@@ -148,6 +159,10 @@ export class RoomEngine {
   }
   get localDevice(): DeviceIdentity {
     return localDevice(this.deps.getSelf())
+  }
+
+  get recovering(): boolean {
+    return this.room.recovering === 'syncing'
   }
 
   private get identity(): Identity {
@@ -225,6 +240,8 @@ export class RoomEngine {
     this.peerHas.clear()
     this.typingUntil.clear()
     this.syncingFrom.clear()
+    this.summarised.clear()
+    this.recoveryMark.clear()
     if (t) await t.leave().catch(() => undefined)
   }
 
@@ -236,7 +253,7 @@ export class RoomEngine {
   private async onTick() {
     if (!this.running) return
     await this.expireAndPrune()
-    await this.ensureInboxPublished(await this.rotateInbox())
+    if (!this.recovering) await this.ensureInboxPublished(await this.rotateInbox())
     const peers = this.transport?.peers() ?? []
     if (peers.length > 0) {
       this.sendSummary()
@@ -284,6 +301,7 @@ export class RoomEngine {
     const status: EngineStatus = {
       deviceSupport,
       unidentifiedPeers: this.transport?.peers().filter(p => !this.peerPub.has(p)).length ?? 0,
+      recovering: this.recovering,
       joined: this.transport !== null,
       peerCount: this.transport?.peers().length ?? 0,
       online: [...byPub].map(([pub, peerIds]) => ({
@@ -298,7 +316,19 @@ export class RoomEngine {
     return status
   }
 
+  /** Stop (or resume) waiting for a member who has left. Affects this device only. */
+  async setInactive(pub: string, on: boolean) {
+    await this.locked(async () => {
+      const inactive = { ...this.room.inactive }
+      if (on) inactive[pub] = this.now()
+      else delete inactive[pub]
+      await this.updateRoom({ inactive })
+    })
+    this.emit()
+  }
+
   async configureMailbox(provider?: string) {
+    if (this.recovering) throw Error(RECOVERING)
     await this.locked(() => this.updateRoom({
       mailbox: provider ? { provider, after: this.room.seq } : undefined,
       deletions: provider && this.room.mailbox?.provider === provider ? this.room.deletions : undefined,
@@ -541,10 +571,11 @@ export class RoomEngine {
   /** Create, sign, encrypt and persist an event, then send it to every connected peer. */
   async publish<T extends EventType>(type: T, body: BodyByType[T], options: { exp?: number } = {}) {
     const record = await this.locked(async () => {
+      if (this.recovering) throw Error(RECOVERING)
       const now = this.now()
       if (!this.running && (type === 'part' || type === 'snap')) throw Error('Room closed during send.')
       const seq = this.room.seq + 1
-      const lamport = this.room.lamport + 1
+      const lamport = Math.min(this.room.lamport + 1, Number.MAX_SAFE_INTEGER)
       const inner: InnerEvent<T> = {
         v: versionFor(type),
         type,
@@ -632,7 +663,7 @@ export class RoomEngine {
   async markRead(): Promise<void> {
     const self = this.identity.publicKey
     await this.locked(() => this.updateRoom({ lastReadAt: this.now() }))
-    if (!this.deps.getSelf().settings.readReceipts) {
+    if (this.recovering || !this.deps.getSelf().settings.readReceipts) {
       this.emit()
       return
     }
@@ -663,6 +694,7 @@ export class RoomEngine {
   }
 
   private async flushReceipts() {
+    if (this.recovering) return
     const ids = [...this.pendingDelivered].filter((id) => !this.receiptedDelivered.has(id))
     this.pendingDelivered.clear()
     for (const batch of chunk(ids, LIMITS.idsPerList)) {
@@ -674,6 +706,7 @@ export class RoomEngine {
   // -------------------------------------------------------------- profile
 
   private async ensureProfilePublished() {
+    if (this.recovering) return
     const self = this.deps.getSelf()
     const events = await this.events()
     const mine = events
@@ -719,6 +752,8 @@ export class RoomEngine {
     this.peerPub.delete(peer)
     this.peerHas.delete(peer)
     this.syncingFrom.delete(peer)
+    this.summarised.delete(peer)
+    this.recoveryMark.delete(peer)
     if (pub && ![...this.peerPub.values()].includes(pub)) this.typingUntil.delete(pub)
     this.emit()
   }
@@ -789,6 +824,7 @@ export class RoomEngine {
         return
       }
       case 'sum': {
+        if (this.room.recovering) await this.learnOwnSeq(frame.s, fromPeer)
         const events = await this.events()
         // Legacy clients cannot acknowledge new event types. Exclude those
         // before paging so media never crowds chat out of their sync replies.
@@ -803,6 +839,7 @@ export class RoomEngine {
       case 'sd': {
         this.syncingFrom.delete(fromPeer)
         this.emit()
+        if (this.recovering) await this.continueRecovery(fromPeer, frame.n)
         return
       }
       case 'ack': {
@@ -826,9 +863,44 @@ export class RoomEngine {
         this.emit()
         return
       }
-      case 'ev':
-        return this.onEvents(frame.e, fromPeer, frame.s === 1)
+      case 'ev': {
+        const work = this.onEvents(frame.e, fromPeer, frame.s === 1)
+        this.ingesting.add(work)
+        return work.finally(() => this.ingesting.delete(work))
+      }
     }
+  }
+
+  // ------------------------------------------------- restored identities
+
+  /**
+   * After restoring a backup we don't know which sequence numbers we used.
+   * Peers do, including numbers whose events expired. The claim is unsigned,
+   * so it may only skip ahead by a bounded amount.
+   */
+  private async learnOwnSeq(summary: Summary, peer: string) {
+    const own = summary[this.identity.publicKey]
+    const top = own ? Math.max(own.c, ...(own.x ?? [])) : 0
+    await this.locked(async () => {
+      if (top > this.room.seq && top - this.room.seq <= LIMITS.seqJump) await this.updateRoom({ seq: top })
+    })
+    this.summarised.add(peer)
+  }
+
+  /** A peer finished one page of history. Ask for more, or start sending once there is none. */
+  private async continueRecovery(peer: string, sent: number) {
+    await Promise.allSettled([...this.ingesting])
+    if (!this.running || !this.recovering || !this.transport?.peers().includes(peer)) return
+    // Stop when a page adds nothing, even if the peer keeps offering events we reject.
+    const more = sent > 0 && this.stats.stored > (this.recoveryMark.get(peer) ?? 0)
+    this.recoveryMark.set(peer, this.stats.stored)
+    if (more) return this.sendSummaryTo(peer)
+    if (!this.summarised.has(peer)) return // retried on the next tick
+    await this.locked(() => this.updateRoom({ recovering: 'done' }))
+    await this.loadLocalState() // own receipts arrived with the history
+    await this.ensureProfilePublished()
+    this.scheduleReceipts()
+    this.emit()
   }
 
   private peerHasSet(peer: string) {
@@ -916,6 +988,11 @@ export class RoomEngine {
     const now = this.now()
     if (inner.ts > now + LIMITS.futureSkewMs) {
       this.reject('future-timestamp')
+      return 'rejected'
+    }
+    // Accepting a huge clock would push ours to a value nobody can send after.
+    if (inner.lamport - this.room.lamport > LIMITS.lamportJump) {
+      this.reject('clock-jump')
       return 'rejected'
     }
     const sameSlot = await store.findBySenderSeq(this.roomId, inner.from, inner.seq)

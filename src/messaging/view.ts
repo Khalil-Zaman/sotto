@@ -17,6 +17,8 @@ export interface MemberView {
   color: string
   isSelf: boolean
   online: boolean
+  /** this device stopped waiting for them, and they haven't been back since */
+  inactive: boolean
   /** another member uses the same display name: show the safety code */
   nameClash: boolean
 }
@@ -123,6 +125,12 @@ export function buildRoomView(
     const n = (profiles.get(pub)?.name ?? FALLBACK_PROFILE.name).trim().toLowerCase()
     nameCount.set(n, (nameCount.get(n) ?? 0) + 1)
   }
+  const lastTs = new Map<string, number>()
+  for (const e of events) lastTs.set(e.from, Math.max(lastTs.get(e.from) ?? 0, e.ts))
+  const inactive = (pub: string) => {
+    const since = room.inactive?.[pub]
+    return since !== undefined && !onlinePubs.has(pub) && (lastTs.get(pub) ?? 0) <= since
+  }
   const members: MemberView[] = [...memberPubs].map((pub) => {
     const p = profiles.get(pub) ?? FALLBACK_PROFILE
     return {
@@ -132,11 +140,12 @@ export function buildRoomView(
       color: p.color,
       isSelf: pub === selfPub,
       online: pub !== selfPub && onlinePubs.has(pub),
+      inactive: pub !== selfPub && inactive(pub),
       nameClash: (nameCount.get(p.name.trim().toLowerCase()) ?? 0) > 1,
     }
   })
   members.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name))
-  const others = members.filter((m) => !m.isSelf).map((m) => m.pub)
+  const others = members.filter((m) => !m.isSelf && !m.inactive).map((m) => m.pub)
 
   // reactions grouped per target
   const reactionsByTarget = new Map<string, Map<string, string[]>>()
@@ -243,7 +252,7 @@ export function buildRoomView(
 /**
  * Delivery state for one of our own messages. Never claims more than the
  * evidence: 'sent' needs a peer ack, 'delivered'/'read' need a signed receipt
- * from every other known member.
+ * from every other known member (the caller leaves out inactive ones).
  */
 export function deliveryState(
   e: Pick<StoredEvent, 'acked' | 'queuedUntil'>,

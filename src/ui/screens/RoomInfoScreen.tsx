@@ -121,14 +121,24 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
                       </span>
                     )}
                   </span>
+                  {!m.isSelf && !m.online && (
+                    <button type="button" aria-label={`${m.inactive ? 'Include' : 'Mark inactive'}: ${m.name}`}
+                      className="min-h-11 shrink-0 px-1 text-xs font-semibold text-brand-700 dark:text-brand-500"
+                      onClick={() => void engine?.setInactive(m.pub, !m.inactive)}>
+                      {m.inactive ? 'Include' : 'Mark inactive'}
+                    </button>
+                  )}
                   {!m.isSelf && (
                     <span className={`text-xs ${m.online ? 'text-emerald-600' : 'text-slate-400'}`}>
-                      {m.online ? 'online' : 'offline'}
+                      {m.online ? 'online' : m.inactive ? 'inactive' : 'offline'}
                     </span>
                   )}
                 </li>
               ))}
             </ul>
+            {room.members.some(m => !m.isSelf && !m.online) && <p className="border-t border-slate-900/5 py-3 text-xs text-slate-500 dark:border-white/5 dark:text-slate-400">
+              Delivered and Read don’t wait for inactive members. They can still open this chat, and count again if they return.
+            </p>}
             <div className="border-t border-slate-900/5 py-2 dark:border-white/5">
               <Button variant="ghost" className="w-full" onClick={() => setInviteOpen(true)}>
                 <ShareIcon size={18} /> Invite people
