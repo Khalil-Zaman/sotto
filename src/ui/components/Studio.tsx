@@ -3,6 +3,7 @@ import type { RoomView } from '../../messaging/view'
 import type { RoomEngine } from '../../messaging/engine'
 import { challenge, limited, maxBytes, sendMedia } from '../../messaging/media'
 import { formats, type Mode, type Format } from '../../protocol/schema'
+import { wordClue, words } from '../../messaging/drawing'
 import { Button } from './common'
 
 export const modeName = {
@@ -14,6 +15,11 @@ const filters = ['none', 'grayscale(1)', 'sepia(.6)', 'saturate(1.8)']
 const prompts = ['A splash of red', 'Something tiny', 'A reflection', 'Your favourite corner', 'A surprising shadow', 'Something round', 'The view from here']
 export const dailyPrompt = () => prompts[Math.floor(Date.now() / 86400000) % prompts.length]!
 
+const threeWords = () => {
+  const left = [...words]
+  return Array.from({ length: 3 }, () => left.splice(Math.floor(Math.random() * left.length), 1)[0]!)
+}
+
 export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
   room: RoomView; recipient?: string; engine: RoomEngine; initial: Mode; replyTo?: string; sent: (id: string, mode: Mode) => void
 }) {
@@ -21,6 +27,10 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
   const entry = room.snaps.some(s => s.id === replyTo && s.mode === 'hunt')
   const [mode, setMode] = useState<Mode>(recipient && initial === 'keep' ? 'day' : initial)
   const [caption, setCaption] = useState(initial === 'hunt' ? dailyPrompt() : '')
+  const draw = initial === 'draw'
+  const [choices, setChoices] = useState(threeWords)
+  const [word, setWord] = useState('')
+  const [inked, setInked] = useState(false)
   const [color, setColor] = useState(colors[0]!)
   const [stamp, setStamp] = useState('')
   const [filter, setFilter] = useState(0)
@@ -46,6 +56,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
     const photo = original.current
     el.width = photo ? Math.max(1, Math.round(photo.width * Math.min(1, 1080 / Math.max(photo.width, photo.height)))) : 840
     el.height = photo ? Math.max(1, Math.round(el.width / photo.width * photo.height)) : 630
+    setInked(false)
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, el.width, el.height)
     if (photo) {
@@ -130,6 +141,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
     const x = (e.clientX - rect.left) * el.width / rect.width
     const y = (e.clientY - rect.top) * el.height / rect.height
     const ctx = el.getContext('2d')!
+    if (start) setInked(true)
     if (start && stamp) {
       ctx.font = (el.width * .14) + 'px sans-serif'
       ctx.textAlign = 'center'
@@ -161,7 +173,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
       let blob = clip ?? await photo(.76)
       if (!clip && blob.size > maxBytes - 1024) blob = await photo(.5)
       const event = await sendMedia(engine, new Uint8Array(await blob.arrayBuffer()), {
-        mime: blob.type as Format, mode, caption: caption.trim(), replyTo, to: to || undefined,
+        mime: blob.type as Format, mode, caption: draw ? wordClue(word) : caption.trim(), replyTo, to: to || undefined,
       }, setProgress)
       if (alive.current) sent(event.id, mode)
     } catch (e) {
@@ -171,7 +183,14 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
   }
   return (
     <div className="space-y-3 text-sm">
-      {initial !== 'draw' && <div className="grid grid-cols-2 gap-2">
+      {draw && !word && <>
+        <p>Pick a word to draw. Everyone else guesses it.</p>
+        {choices.map(w => <Button key={w} variant="secondary" className="w-full" onClick={() => setWord(w)}>{w}</Button>)}
+        <button className="py-2 font-semibold text-brand-700 dark:text-brand-100" onClick={() => setChoices(threeWords())}>Different words</button>
+      </>}
+      {draw && word && <p className="text-center text-lg">Draw <b>{word}</b></p>}
+      <div className={draw && !word ? 'hidden' : 'space-y-3'}>
+      {!draw && <div className="grid grid-cols-2 gap-2">
         {['Camera', 'Choose photo'].map((label, i) => <label key={label} className="studio-button">
           {label}<input type="file" accept="image/*" capture={i ? undefined : 'environment'} disabled={busy}
             className="sr-only" onChange={e => { void choose(e.target.files?.[0]); e.target.value = '' }} />
@@ -195,15 +214,14 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
             style={{ background: c }} onClick={() => { setColor(c); setStamp('') }} />)}
           <button className="p-2 font-semibold" onClick={() => repaint(filter)}>Reset</button>
         </div>
-        <div className="flex items-center justify-between">
+        {!draw && <div className="flex items-center justify-between">
           {['😆','❤️','✨','🔥','👀'].map(x => <button key={x} aria-pressed={stamp === x} className="rounded p-1 text-xl aria-pressed:bg-teal-200" onClick={() => setStamp(x)}>{x}</button>)}
           {original.current && <button className="p-2 font-semibold" onClick={() => repaint((filter + 1) % filters.length)}>Filter</button>}
-        </div>
-        <p className="text-xs">{stamp ? 'Tap the picture to place your sticker.' : 'Draw on the picture. Changing filters clears ink and stickers.'}</p>
+        </div>}
+        <p className="text-xs">{draw ? 'No letters or numbers!' : stamp ? 'Tap the picture to place your sticker.' : 'Draw on the picture. Changing filters clears ink and stickers.'}</p>
       </>}
-      {initial === 'draw' && <p>Think of a word and sketch it. Pick the winning guess in your game thread.</p>}
-      <input aria-label="Caption" placeholder={initial === 'hunt' ? 'What should everyone find?' : 'Add a caption'} className="room-input"
-        value={caption} maxLength={240} onChange={e => setCaption(e.target.value)} />
+      {!draw && <input aria-label="Caption" placeholder={initial === 'hunt' ? 'What should everyone find?' : 'Add a caption'} className="room-input"
+        value={caption} maxLength={240} onChange={e => setCaption(e.target.value)} />}
       {!game && !entry && <label className="flex items-center justify-between gap-2">Audience
         <select aria-label="Audience" className="max-w-[70%] rounded-xl border border-slate-400 p-2" value={to}
           disabled={busy || !!recipient || mode === 'story'} onChange={e => {
@@ -222,9 +240,10 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
       </label>}
       <p className="text-xs text-slate-600 dark:text-slate-300">{to ? 'Private snaps expire after 24 hours. Keep is available only for the whole room. Only you and the selected device can open the media or see when it’s opened. Room members can see sender, recipient and reactions.' : 'Shared with this whole room.'} {limited(mode) && (to ? 'One opening, then it’s removed from both devices. ' : 'One opening per person. Opening shares their name. ') + (to ? '' : 'Expires after 24 hours. ')}Sotto can’t detect screenshots, and recipients can save copies.</p>
       {error && <p role="alert" className="text-rose-600">{error}</p>}
-      <Button className="w-full" disabled={busy || !ready || (initial === 'hunt' && !caption.trim())} onClick={() => void send()}>
-        {progress !== null ? 'Sending ' + progress + '%' : game ? 'Start challenge' : mode === 'story' ? 'Add to story' : to ? 'Send to person' : 'Send to room'}
+      <Button className="w-full" disabled={busy || !ready || (draw && !inked) || (initial === 'hunt' && !caption.trim())} onClick={() => void send()}>
+        {progress !== null ? 'Sending ' + progress + '%' : draw ? 'Send drawing' : game ? 'Start challenge' : mode === 'story' ? 'Add to story' : to ? 'Send to person' : 'Send to room'}
       </Button>
+      </div>
     </div>
   )
 }

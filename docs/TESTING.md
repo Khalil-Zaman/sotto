@@ -67,7 +67,7 @@ desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 52 
 | chess and checkers | concurrent boards, forced capture, reload, checkmate, rematch and thread isolation |
 | rejoin | delete, reload, rejoin and send while the other person is away |
 | snaps | view-once reload, ten-second timer, stories, reactions, recipient selection across three profiles and switching from room Keep to private 24 hours |
-| creative games | game discussion isolation, move history, drawing guesses alongside a board, caption voting, photo hunt entries and winner |
+| creative games | game discussion isolation, move history, drawing alongside a board (word choice, drawer can't guess, wrong then right guess), caption voting, photo hunt entries and winner |
 | recording | synthetic microphone and camera, media preview and playback after posting |
 | single tab | a second tab is blocked and can take over |
 

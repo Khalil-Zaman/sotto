@@ -8,6 +8,7 @@ import { cardGames, cardKinds, cardInvite } from '../../messaging/cards'
 import { CardTable } from './CardTable'
 import { Thread } from './Thread'
 import { challenge, challengeNames, mediaLabel, type Challenge } from '../../messaging/media'
+import { readDrawing } from '../../messaging/drawing'
 import { Sheet } from './common'
 
 export function Games({ room, engine, rounds, active, select, create, view }: {
@@ -43,7 +44,10 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
   const challenges = room.snaps.filter(s => challenge(s.mode)).reverse()
   const section = (done: boolean) => {
     const matches = ordered.filter(r => gameOver(r) === done)
-    const creative = challenges.filter(s => !!room.notes.get(s.id)?.some(n => n.from === s.from && n.award) === done)
+    const creative = challenges.filter(s => {
+      const notes = room.notes.get(s.id) ?? []
+      return (readDrawing(s, notes)?.over ?? notes.some(n => n.from === s.from && n.award)) === done
+    })
     if (!matches.length && !creative.length) return null
     return <section className="mb-4 border-b border-slate-400/25 pb-3">
       <h3 className="mb-1 font-bold">{done ? 'Completed games' : 'In progress'}</h3>
@@ -58,10 +62,16 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
       {creative.map(s => (
         <button key={s.id} className="block w-full truncate py-2 text-left" onClick={() => view(s.id)}>
           <span className="block truncate font-semibold">{mediaLabel(s)} · {name(s.from)}</span>
-          <span className="text-sm text-brand-700 dark:text-brand-100">{s.caption || 'Open challenge'} · {room.notes.get(s.id)?.length ?? 0} replies</span>
+          <span className="text-sm text-brand-700 dark:text-brand-100">{challengeText(s)} · {room.notes.get(s.id)?.length ?? 0} replies</span>
         </button>
       ))}
     </section>
+  }
+  const challengeText = (s: RoomView['snaps'][number]) => {
+    const d = readDrawing(s, room.notes.get(s.id) ?? [])
+    if (!d) return s.caption || 'Open challenge'
+    if (d.over) return d.winner ? name(d.winner) + ' guessed ' + (d.word ?? 'it') : 'It was ' + d.word
+    return s.from === self ? 'Waiting for guesses' : 'Your guess · ' + d.letters.join(' + ') + ' letters'
   }
   return (
     <Sheet open={active !== null} title={round ? gameName(round) : 'Room games'} onClose={close}>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { bufferSource, concatBytes } from '../../crypto/encoding'
 import { challenge, decodeMedia, limited, mediaLabel, type Snap } from '../../messaging/media'
+import { readDrawing, type Drawing } from '../../messaging/drawing'
 import type { Mode } from '../../protocol/schema'
 import type { RoomEngine } from '../../messaging/engine'
 import type { RoomView } from '../../messaging/view'
@@ -106,7 +107,30 @@ function Content({ snap }: { snap: Snap }) {
   if (!blob) return <p>Waiting for media… {snap.data.length}/{snap.parts.length}</p>
   return <div className="relative overflow-hidden rounded-xl bg-ink-900">
     <Clip blob={blob} />
-    {snap.caption && <p className="bg-black/75 px-2 py-2 text-center break-words text-white">{snap.caption}</p>}
+    {snap.caption && !readDrawing(snap, []) && <p className="bg-black/75 px-2 py-2 text-center break-words text-white">{snap.caption}</p>}
+  </div>
+}
+
+function DrawingStatus({ drawing: d, mine, name, reveal }: {
+  drawing: Drawing; mine: boolean; name: (pub: string) => string; reveal: () => Promise<unknown>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  if (d.over) return <p role="status" className="text-center text-lg font-bold">
+    {d.winner ? `🏆 ${name(d.winner)} got it!` : 'Nobody got it.'}{d.word && ` It was “${d.word}”.`}
+  </p>
+  if (!mine) return <p className="text-center" aria-label={d.letters.join(' and ') + ' letters'}>
+    <span aria-hidden className="font-mono text-2xl font-bold tracking-[.3em]">{d.letters.map(n => '_'.repeat(n)).join(' ')}</span>
+    <span className="block">{d.letters.join(' + ')} letters</span>
+  </p>
+  return <div className="text-center">
+    <p role="status">You drew <b>{d.word}</b>. Waiting for someone to guess it.</p>
+    {d.word && <button className="p-2 font-semibold text-brand-700 dark:text-brand-100" disabled={busy} onClick={() => {
+      setBusy(true)
+      setFailed(false)
+      void reveal().catch(() => setFailed(true)).finally(() => setBusy(false))
+    }}>Reveal the word</button>}
+    {failed && <p role="alert">Couldn’t reveal it. Try again.</p>}
   </div>
 }
 
@@ -177,6 +201,9 @@ function Viewer({ snap: s, room, engine, self, name, select, next }: {
   }
   const replies = room.snaps.filter(x => x.replyTo === s.id && !x.to && x.mime === 'image/jpeg' && x.mode === 'keep')
   const winner = room.notes.get(s.id)?.find(n => n.from === s.from && n.award)?.award
+  const notes = room.notes.get(s.id) ?? []
+  const drawing = readDrawing(s, notes)
+  const ended = drawing ? drawing.over : !!winner
   const original = room.messages.find(m => m.id === s.replyTo)
   return (
     <div className="space-y-3 text-sm">
@@ -192,8 +219,14 @@ function Viewer({ snap: s, room, engine, self, name, select, next }: {
             {mine && !winner && x.from !== self && <button className="ml-3 font-bold" onClick={() => void engine.publish('thread', { root: s.id, award: x.id, text: 'Winner' })}>Pick winner</button>}
           </div>)}
         </>}
-        <Thread voting={s.mode === 'caption'} root={s.id} room={room} engine={engine} judge={s.mode === 'hunt' ? undefined : s.from}
-          prompt={s.mode === 'draw' ? 'Guess the drawing' : s.mode === 'caption' ? 'Suggest a caption' : 'Game message'} />
+        {drawing && <DrawingStatus drawing={drawing} mine={mine} name={name}
+          reveal={() => engine.publish('thread', { root: s.id, text: drawing.word! })} />}
+        {s.mode === 'draw' && !drawing && mine && !ended && <p>Pick the winning guess below.</p>}
+        {s.mode === 'draw' && ended && <Button className="w-full" onClick={() => select({ create: 'draw' })}>
+          {drawing?.winner === self ? 'Your turn to draw' : 'Draw the next one'}
+        </Button>}
+        <Thread drawing={drawing} silent={s.mode === 'draw' && mine && !ended} voting={s.mode === 'caption'} root={s.id} room={room} engine={engine} judge={s.mode === 'hunt' ? undefined : s.from}
+          prompt={s.mode === 'draw' && !ended ? 'Guess the drawing' : s.mode === 'caption' ? 'Suggest a caption' : 'Game message'} />
       </> : <>
         <div className="flex flex-wrap items-center gap-3">
           {['❤️','😂','🔥'].map(emoji => <button key={emoji} aria-label={'React ' + emoji}

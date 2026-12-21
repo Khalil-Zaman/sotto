@@ -2,17 +2,20 @@ import { useState } from 'react'
 import type { RoomEngine } from '../../messaging/engine'
 import type { RoomView } from '../../messaging/view'
 import { displayMove } from '../../messaging/cards'
+import type { Drawing } from '../../messaging/drawing'
 import { Button } from './common'
 
-export function Thread({ root, room, engine, judge, voting, prompt = 'Game message' }: {
+export function Thread({ root, room, engine, judge, voting, prompt = 'Game message', drawing, silent }: {
   root: string; room: RoomView; engine: RoomEngine; judge?: string; voting?: boolean; prompt?: string
+  drawing?: Drawing; silent?: boolean
 }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const notes = room.notes.get(root) ?? []
   const moves = room.gameLog.get(root) ?? []
-  const winner = notes.find(n => n.from === judge && n.award)?.award
+  const guessing = drawing && !drawing.over
+  const winner = drawing ? drawing.guess : notes.find(n => n.from === judge && n.award)?.award
   const self = room.members.find(m => m.isSelf)!.pub
   async function send(award?: string) {
     if (busy || (!award && !text.trim())) return
@@ -36,7 +39,7 @@ export function Thread({ root, room, engine, judge, voting, prompt = 'Game messa
           </li>)}
         </ol>
       </details>}
-      <h3 className="text-sm font-semibold">Game chat · {notes.filter(n => !n.award).length}</h3>
+      <h3 className="text-sm font-semibold">{guessing ? 'Guesses' : 'Game chat'} · {notes.filter(n => !n.award).length}</h3>
       <div className="my-2 flex max-h-48 flex-col-reverse gap-1 overflow-y-auto text-sm" aria-label="Game discussion">
         {notes.slice().reverse().filter(n => !n.award).map(n => (
           <div key={n.id} className="rounded-lg bg-slate-100 px-3 py-2 break-words dark:bg-ink-700">
@@ -48,17 +51,17 @@ export function Thread({ root, room, engine, judge, voting, prompt = 'Game messa
               Vote · {n.votes.length}
             </button>}
             {n.id === winner && <strong> 🏆 Winner</strong>}
-            {judge === self && !winner && n.from !== self && (
-              <button className="ml-2 font-bold text-brand-700 dark:text-brand-100" onClick={() => void send(n.id)}>Pick winner</button>
+            {judge === self && !winner && !drawing?.over && n.from !== self && (
+              <button className="ml-2 font-bold text-brand-700 dark:text-brand-100" onClick={() => void send(n.id)}>{drawing ? 'Accept' : 'Pick winner'}</button>
             )}
           </div>
         ))}
       </div>
-      <form className="flex gap-2" onSubmit={e => { e.preventDefault(); void send() }}>
+      {!silent && <form className="flex gap-2" onSubmit={e => { e.preventDefault(); void send() }}>
         <input className="room-input min-w-0 flex-1" value={text} onChange={e => setText(e.target.value)}
           placeholder={prompt} aria-label={prompt} maxLength={500} />
-        <Button disabled={busy || !text.trim()} type="submit">Post</Button>
-      </form>
+        <Button disabled={busy || !text.trim()} type="submit">{guessing ? 'Guess' : 'Post'}</Button>
+      </form>}
       {failed && <p role="alert">Couldn’t save your reply. Try again.</p>}
     </section>
   )

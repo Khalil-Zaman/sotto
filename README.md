@@ -68,8 +68,10 @@ shows your turns, concurrent rounds and completed games. Post to the game discus
 interrupting the room conversation. Game threads are visible to all room members. There's no turn timer.
 A friend's absence pauses only games waiting on them.
 
-**Draw & Guess**, **Caption This** and **Photo Hunt** are open to the whole room. Post a sketch,
-a photo to caption or a prompt for others to photograph. In Caption This, vote for the entries
+**Draw & Guess**: pick one of three words and draw it. Everyone else guesses, and the first right answer
+wins. The drawer can accept a near miss or reveal the word. Any member can draw next.
+
+**Caption This** and **Photo Hunt** are open to the whole room. Post a photo to caption or a prompt for others to photograph. In Caption This, vote for the entries
 you like. The host picks the winning entry.
 
 Open **Games** in a room. For **3–5 players**, start a card table. Friends tap the invitation in
