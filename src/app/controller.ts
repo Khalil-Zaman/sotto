@@ -6,7 +6,11 @@ import { localDevice, ownerKey } from '../crypto/devices'
 import { receiverKey } from '../crypto/transfer'
 import { makeTransfer, readTransfer } from './transfer'
 import type { Mailbox } from './mailbox'
-import { provider } from './mailConfig'
+import { provider, pushOrigin } from './mailConfig'
+import type { Pusher } from './pusher'
+import { newVapid } from '../crypto/push'
+import { fromB64u, toB64u } from '../crypto/encoding'
+import { clearNotices, describe, showNotice } from '../pwa/notice'
 import { generateIdentity, identityFromSecret } from '../crypto/identity'
 import { newRoomSecret, roomIdFromSecret } from '../crypto/room'
 import { RoomEngine, type EngineStatus } from '../messaging/engine'
@@ -14,7 +18,8 @@ import { buildRoomView, type RoomView } from '../messaging/view'
 import type { TransportFactory } from '../network/transport'
 import { IdbStore } from '../storage/idb'
 import { MemoryStore } from '../storage/memory'
-import type { Profile, RoomRecord, SelfRecord, Settings, Store } from '../storage/types'
+import type { SnapBody } from '../protocol/schema'
+import type { Profile, RoomRecord, SelfRecord, Settings, Store, StoredEvent } from '../storage/types'
 import type { Invite } from './invite'
 import { randomProfile } from './names'
 
@@ -47,6 +52,7 @@ export class AppController {
   private store!: Store
   private self!: SelfRecord
   private mailboxes = new Map<string, Mailbox>()
+  private pushers = new Map<string, Pusher>()
   private engines = new Map<string, RoomEngine>()
   private views = new Map<string, RoomView>()
   private listeners = new Set<Listener>()
@@ -166,6 +172,7 @@ export class AppController {
     document.addEventListener('visibilitychange', this.onVisibility)
     window.addEventListener('pageshow', this.resumeAll)
     void this.refreshStorageInfo()
+    void this.checkPush().catch(() => undefined)
   }
 
   private async stopRooms() {
@@ -174,8 +181,7 @@ export class AppController {
     window.removeEventListener('online', this.resumeAll)
     document.removeEventListener('visibilitychange', this.onVisibility)
     window.removeEventListener('pageshow', this.resumeAll)
-    for (const box of this.mailboxes.values()) box.stop()
-    this.mailboxes.clear()
+    for (const id of [...this.mailboxes.keys()]) this.closeMailbox(id)
     await Promise.all([...this.engines.values()].map((e) => e.stop()))
     this.engines.clear()
     this.views.clear()
@@ -189,6 +195,7 @@ export class AppController {
 
   private onVisibility = () => {
     if (document.visibilityState === 'visible') this.resumeAll()
+    else for (const p of this.pushers.values()) p.hurry()
   }
 
   resumeAll = () => {
@@ -207,6 +214,7 @@ export class AppController {
     )
     this.engines.set(room.id, engine)
     engine.subscribe(() => this.scheduleRefresh(room.id))
+    engine.onLive = (e) => void this.noticeLive(room.id, e)
     await this.refreshView(room.id)
     void engine.start().catch((err) => console.error('room start failed', err))
     await this.applyMailbox(room.id)
@@ -234,8 +242,8 @@ export class AppController {
       const current = this.mailboxes.get(id)
       const { mailbox, mailboxChoice } = engine.getRoom()
       if (!this.offlineDelivery(id)) {
-        current?.stop()
-        this.mailboxes.delete(id)
+        await current?.withdraw()
+        this.closeMailbox(id)
         if (mailbox) await engine.configureMailbox()
       } else if (!current) {
         // Someone who turned it back on chose what stays direct. By default,
@@ -243,11 +251,105 @@ export class AppController {
         if (mailbox?.provider !== provider) await engine.configureMailbox(provider, mailboxChoice === undefined)
         const { Mailbox } = await import('./mailbox')
         if (this.engines.get(id) !== engine || !this.offlineDelivery(id)) return
-        this.mailboxes.set(id, new Mailbox(engine, localDevice(this.self).device, () => this.publish()))
+        let pusher: Pusher | undefined
+        if (pushOrigin) {
+          const { Pusher } = await import('./pusher')
+          if (this.engines.get(id) !== engine) return
+          pusher = new Pusher(engine, pushOrigin, location.origin, () => this.pushInfo(id))
+          this.pushers.set(id, pusher)
+        }
+        this.mailboxes.set(id, new Mailbox(engine, localDevice(this.self).device, () => this.publish(), {
+          self: () => this.self, push: () => pushOrigin ? this.self.push : undefined, queued: (e) => pusher?.queued(e),
+        }))
       }
     }).catch(() => console.warn('Offline delivery could not start'))
     this.mailboxWork.set(id, work)
     return work
+  }
+
+  private closeMailbox(id: string) {
+    this.mailboxes.get(id)?.stop()
+    this.mailboxes.delete(id)
+    this.pushers.get(id)?.stop()
+    this.pushers.delete(id)
+  }
+
+  // ------------------------------------------------------ notifications
+
+  private pushInfo(id: string) {
+    const view = this.views.get(id)
+    const group = (view?.members.length ?? 0) > 2 && view?.hasExplicitTitle
+    return { name: this.self.profile.name, title: group ? view!.title : undefined,
+      skip: (pub: string) => !!view?.members.find((m) => m.pub === pub)?.inactive }
+  }
+
+  /**
+   * 'install': iPhone and iPad only allow notifications for apps on the Home
+   * Screen. undefined: not possible here.
+   */
+  notifications(): 'on' | 'off' | 'blocked' | 'install' | undefined {
+    if (!pushOrigin || !this.snap.storage.durable) return undefined
+    if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window))
+      return /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'install' : undefined
+    if (Notification.permission === 'denied') return 'blocked'
+    return this.self?.push && Notification.permission === 'granted' ? 'on' : 'off'
+  }
+
+  /** Must start from a tap: browsers ignore permission requests otherwise. */
+  async enableNotifications() {
+    if (await Notification.requestPermission() !== 'granted') {
+      this.publish()
+      return
+    }
+    await this.subscribePush()
+  }
+
+  async disableNotifications() {
+    const registration = await navigator.serviceWorker.getRegistration()
+    await (await registration?.pushManager.getSubscription())?.unsubscribe()
+    await this.savePush(undefined)
+  }
+
+  private async subscribePush() {
+    const { pushManager } = await navigator.serviceWorker.ready
+    const vapid = this.self.push?.vapid ?? await newVapid()
+    // A leftover subscription is tied to a key we no longer have.
+    const old = await pushManager.getSubscription()
+    if (old && old.endpoint !== this.self.push?.endpoint) await old.unsubscribe()
+    const sub = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64u(vapid.pub) as Uint8Array<ArrayBuffer> })
+    const key = (name: PushEncryptionKeyName) => toB64u(new Uint8Array(sub.getKey(name)!))
+    await this.savePush({ endpoint: sub.endpoint, p256dh: key('p256dh'), auth: key('auth'), vapid })
+  }
+
+  private async savePush(push: SelfRecord['push']) {
+    this.self = { ...this.self, push }
+    await this.store.saveSelf(this.self)
+    for (const box of this.mailboxes.values()) box.repush()
+    this.publish()
+  }
+
+  /** Browsers can drop a subscription at any time. Renew it, or notice it was revoked. */
+  private async checkPush() {
+    if (!this.self.push || !pushOrigin) return
+    if (this.notifications() !== 'on') return this.savePush(undefined)
+    const registration = await navigator.serviceWorker.ready
+    const current = await registration.pushManager.getSubscription()
+    if (current?.endpoint !== this.self.push.endpoint) await this.subscribePush()
+  }
+
+  /** The app is open but hidden, so the sender's device saw us receive this and won't notify us. */
+  private async noticeLive(id: string, e: StoredEvent) {
+    if (document.visibilityState === 'visible' || this.notifications() !== 'on' || !e.inner ||
+        (e.type !== 'chat' && e.type !== 'snap')) return
+    if (e.type === 'snap' && ![undefined, this.self.identity.publicKey].includes((e.inner.body as SnapBody).to)) return
+    const view = this.views.get(id)
+    const name = view?.members.find((m) => m.pub === e.from)?.name ?? 'Someone'
+    await showNotice(await navigator.serviceWorker.ready, id, name,
+      (view?.members.length ?? 0) > 2 && view?.hasExplicitTitle ? view.title : undefined, describe(e.inner))
+  }
+
+  clearNotifications(id: string) {
+    void clearNotices(id).catch(() => undefined)
   }
 
   mailboxStatus(id: string) {
@@ -329,8 +431,9 @@ export class AppController {
 
   async deleteRoom(roomId: string) {
     const engine = this.engines.get(roomId)
-    this.mailboxes.get(roomId)?.stop()
-    this.mailboxes.delete(roomId)
+    await this.mailboxes.get(roomId)?.withdraw()
+    this.closeMailbox(roomId)
+    this.clearNotifications(roomId)
     this.engines.delete(roomId)
     this.views.delete(roomId)
     await engine?.stop()

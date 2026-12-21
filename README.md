@@ -109,7 +109,8 @@ the shared chat order wins once devices sync.
 Sotto v0 is an open-source proof of concept. It shows that a usable messaging app can work with zero
 project-owned backend infrastructure and zero recurring cost:
 
-- **Static files only.** The whole app is HTML, CSS and JavaScript on any free static host.
+- **Static files only.** The whole app is HTML, CSS and JavaScript on any free static host. Notifications
+  are the one exception: they need a small stateless forwarder.
 - **Peer-to-peer.** Messages travel directly between browsers over WebRTC DataChannels.
 - **End-to-end encrypted and signed.** AES-256-GCM per room, Ed25519 signatures per sender.
 - **Store-and-forward.** If Alice sends while Bob is offline, Charlie's device keeps the encrypted
@@ -140,8 +141,10 @@ Direct delivery works by default. Two devices must overlap for WebRTC to transfe
 member with a copy can fill in for the sender. Where a deployment configures relays, offline delivery is
 on by default. Turn it off in **Settings**, or for one chat in **Chat details**. The sender
 can close Sotto once the message or snap says **Queued**. This means the relay accepted it.
-**Delivered** still requires signed receipts. Open Sotto to collect messages. There is no background
-listener or push notification.
+**Delivered** still requires signed receipts. Messages are collected when Sotto is opened.
+
+Where a deployment adds the push forwarder, people can turn on **notifications** and get a buzz with the
+message while Sotto is closed. On iPhone, Sotto must be on the Home Screen.
 
 It covers your current profile and inbox public key plus new messages, receipts, moves, reactions
 and, when configured, media. In chats from before it was available, it starts at your oldest message
@@ -157,17 +160,21 @@ variables in `.env.local` or as GitHub Actions repository variables for the Page
 
 ```dotenv
 VITE_MAILBOX_RELAY=wss://relay.example.org,wss://relay.another.example
-VITE_BLOSSOM_ORIGIN=https://media.example.org
+VITE_BLOSSOM_ORIGIN=https://media.example.org,https://media.another.example
+VITE_PUSH_ORIGIN=https://push.example.org
 ```
 
 Replace the example origins with providers you operate or trust. Use origins without a path or
 trailing slash. Leaving the relay unset hides the option. Omitting Blossom keeps media direct.
+Omitting the push origin hides notifications.
 Everyone needs the same providers. Chats switch to a new set once the updated app is opened. No Sotto account or Cloudflare storage is required.
 
 - The Nostr relay must accept regular kind 4578 events, filter by `#t`, retain history and return
   NIP-01 OK and EOSE responses. Check rate limits, retention and provider terms. The client pages
   through up to 5,000 stored packets. Use two or three independent relays, so one can be down.
-- Blossom must allow browser CORS from your site, signed PUT to /&lt;hash&gt; or /upload, public
+- `VITE_PUSH_ORIGIN` is your deployment of [push-forwarder](push-forwarder/README.md), one stateless
+  function without keys or storage. It is the only server code in this project.
+- Use two or three Blossom servers, so one can be down. Each must allow browser CORS from your site, signed PUT to /&lt;hash&gt; or /upload, public
   GET and signed DELETE by hash, Authorization and Content-Type headers, encrypted binary files
   up to 2.4 MB, and no redirects. Check storage costs and deletion policy.
 - Vite adds the exact configured origins to the built CSP. If serving a second CSP via

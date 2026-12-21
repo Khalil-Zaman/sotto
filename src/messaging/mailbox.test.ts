@@ -72,7 +72,7 @@ describe('offline delivery', () => {
     const request = vi.fn(async () => new Response(new Uint8Array(100)))
     vi.stubGlobal('fetch', request)
     try {
-      const server = new Blossom('https://example.org', new AbortController().signal)
+      const server = new Blossom(['https://example.org'], new AbortController().signal)
       await expect(server.download(file)).rejects.toThrow('Invalid blob')
       expect(request).toHaveBeenCalledWith('https://example.org/' + file.hash,
         expect.objectContaining({ credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' }))

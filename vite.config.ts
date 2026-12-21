@@ -1,5 +1,5 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
-import { providerOrigin, relayOrigins } from './src/network/providers.ts'
+import { mediaOrigins, providerOrigin, relayOrigins } from './src/network/providers.ts'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -15,9 +15,9 @@ function csp(env: Record<string, string>): Plugin {
     .filter(Boolean)
   const connect = relays.length ? ["'self'", ...relays] : ["'self'", 'wss:']
   const mailbox = relayOrigins(env.VITE_MAILBOX_RELAY)
-  const blossom = providerOrigin(env.VITE_BLOSSOM_ORIGIN, 'https:')
+  const push = providerOrigin(env.VITE_PUSH_ORIGIN, 'https:')
   connect.push(...mailbox)
-  if (mailbox.length && blossom) connect.push(blossom)
+  if (mailbox.length) connect.push(...mediaOrigins(env.VITE_BLOSSOM_ORIGIN), ...(push ? [push] : []))
   const policy = [
     "default-src 'self'",
     "script-src 'self'",
@@ -50,6 +50,9 @@ export default defineConfig(({ mode }) => {
       VitePWA({
         registerType: 'prompt',
         injectRegister: false,
+        strategies: 'injectManifest',
+        srcDir: 'src/pwa',
+        filename: 'sw.ts',
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           name: 'Sotto',
@@ -66,11 +69,7 @@ export default defineConfig(({ mode }) => {
             { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           ],
         },
-        workbox: {
-          globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-          navigateFallback: 'index.html',
-          cleanupOutdatedCaches: true,
-        },
+        injectManifest: { rollupFormat: 'iife', globPatterns: ['**/*.{js,css,html,svg,png,woff2}'] },
       }),
     ],
     build: {

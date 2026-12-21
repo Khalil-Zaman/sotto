@@ -378,3 +378,23 @@ file key, ciphertext SHA-256 and size. A separate random signing seed authorizes
 and later deletion. Downloads are bounded and checked against the digest and manifest part IDs.
 The engine applies its ordinary signature, room, duplicate, sequence and expiry checks to each
 part and the manifest. Room members still need the recipient's private key for direct media.
+
+Files are uploaded to every configured media server (at most three) and queued once one has them. Readers
+try each in order, moving on after a failure or four seconds. Deletion is retried until all confirm it.
+
+## Notifications v1
+
+A `PushSubscription` address and a VAPID key pair made for it travel as a second kind of mailbox packet:
+`{v: 1, until, push: {from, ts, sub, sig}}`. `sig` is Ed25519 over `sotto/push/v1`, the room ID and the
+canonical notice. `sub: null` withdraws it. The newest notice per person wins. Older clients fail to
+parse this packet and skip it, so events, frames and `PROTOCOL_VERSION` are unchanged. Addresses are
+sent again every two days while the app is used.
+
+Once a relay accepts a chat message or snap, the sender builds `{r, n, t?, e?}`: room ID, sender name,
+group title and the sealed event, or no event if it exceeds 3,993 bytes. It is encrypted to the
+subscription (RFC 8291), authorised with its VAPID key (RFC 8292) and posted to `push-forwarder/`,
+because push services refuse cross-origin requests. Messages queued together make one notification.
+A connected recipient gets four seconds to confirm receipt first. A 404 or 410 forgets the address.
+
+The service worker (`src/pwa/sw.ts`) reads the room secret from IndexedDB, opens and verifies the event
+and shows it. It never writes to the database. The message itself still arrives through the mailbox.

@@ -64,9 +64,11 @@ export class IdbStore implements Store {
   async exportChats(): Promise<ChatTransfer> {
     const tx = this.db.transaction(['self', 'rooms', 'events', 'clocks', 'transfer'])
     if (!await tx.objectStore('transfer').get('paused')) throw Error('Pause this browser first.')
-    const self = await tx.objectStore('self').get('self')
-    if (!self) throw Error('Missing profile.')
-    const rooms = await tx.objectStore('rooms').getAll()
+    const saved = await tx.objectStore('self').get('self')
+    if (!saved) throw Error('Missing profile.')
+    // Notification addresses belong to this browser, not to the chats.
+    const { push: _push, ...self } = saved
+    const rooms = (await tx.objectStore('rooms').getAll()).map(({ pushSent: _sent, ...room }) => room)
     const events = await tx.objectStore('events').getAll()
     const clocks: ChatTransfer['clocks'] = []
     let cursor = await tx.objectStore('clocks').openCursor()

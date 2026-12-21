@@ -21,7 +21,8 @@ npm run typecheck && npm test && npm run e2e
   `PROTOCOL_VERSION`, updating ARCHITECTURE.md and adding tests that old and new peers behave safely.
 - Don't weaken: the CSP, the "persist before send" rule, delivery-state evidence (view.ts), signature
   checks, the single-tab lock, or removal of the invite secret from history.
-- Don't add servers, analytics, remote fonts or scripts, or new third-party endpoints.
+- `push-forwarder/` is the only server code. It must stay stateless, keyless and limited to push hosts.
+- Don't add other servers, analytics, remote fonts or scripts, or new third-party endpoints.
 - Don't replace real networking with mocks in the app. Mocks belong in tests only (`network/memory.ts`).
 
 ## Testing conventions

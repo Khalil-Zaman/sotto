@@ -6,6 +6,7 @@
  */
 import { execSync, spawn } from 'node:child_process'
 import { startBlossom } from '../tools/dev-blossom.mjs'
+import { startPush } from '../tools/dev-push.mjs'
 import { startRelay } from '../tools/dev-relay.mjs'
 
 const relayPort = Number(process.env.E2E_RELAY_PORT ?? 7791)
@@ -13,9 +14,12 @@ const webPort = Number(process.env.E2E_WEB_PORT ?? 4180)
 const relay = await startRelay({ port: relayPort })
 // A second mailbox relay with a tiny page size, as some public relays have.
 const second = await startRelay({ port: 0, maxLimit: 5 })
+// The first media server is always down, so every photo proves the fallback.
+const media = 'http://127.0.0.1:9,' + await startBlossom()
+const push = await startPush({ origin: `http://127.0.0.1:${webPort}`, port: relayPort + 1000 })
 const env = {
   ...process.env,
-  VITE_MAILBOX_RELAY: relay.url + ',' + second.url, VITE_BLOSSOM_ORIGIN: await startBlossom(),
+  VITE_MAILBOX_RELAY: relay.url + ',' + second.url, VITE_BLOSSOM_ORIGIN: media, VITE_PUSH_ORIGIN: push,
   VITE_NOSTR_RELAYS: relay.url,
   VITE_NOSTR_REDUNDANCY: '1',
   VITE_STUN_URLS: '',

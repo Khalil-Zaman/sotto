@@ -52,13 +52,18 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   useEffect(() => {
     if (covered || !engine || document.visibilityState !== 'visible') return
     void engine.markRead()
-  }, [engine, unread, lastId, covered])
+    controller.clearNotifications(roomId)
+  }, [engine, controller, roomId, unread, lastId, covered])
   useEffect(() => {
     if (covered) return
-    const onVis = () => document.visibilityState === 'visible' && void engine?.markRead()
+    const onVis = () => {
+      if (document.visibilityState !== 'visible') return
+      void engine?.markRead()
+      controller.clearNotifications(roomId)
+    }
     document.addEventListener('visibilitychange', onVis)
     return () => document.removeEventListener('visibilitychange', onVis)
-  }, [engine, covered])
+  }, [engine, controller, roomId, covered])
 
   if (!room || !engine) {
     return (

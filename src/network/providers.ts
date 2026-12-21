@@ -7,9 +7,13 @@ export function providerOrigin(value: string | undefined, protocol: 'https:' | '
   return url.origin
 }
 
-/** Comma-separated mailbox relays. Packets go to all of them and are read from all of them. */
-export function relayOrigins(value: string | undefined) {
+function originList(value: string | undefined, protocol: 'https:' | 'wss:', max: number, what: string) {
   const list = [...new Set((value ?? '').split(',').map(s => s.trim()).filter(Boolean))]
-  if (list.length > 5) throw Error('Expected at most five mailbox relays')
-  return list.map(s => providerOrigin(s, 'wss:')!)
+  if (list.length > max) throw Error(`Expected at most ${what}`)
+  return list.map(s => providerOrigin(s, protocol)!)
 }
+
+/** Comma-separated mailbox relays. Packets go to all of them and are read from all of them. */
+export const relayOrigins = (value: string | undefined) => originList(value, 'wss:', 5, 'five mailbox relays')
+/** Comma-separated media servers. Files go to all of them and are read from the first that answers. */
+export const mediaOrigins = (value: string | undefined) => originList(value, 'https:', 3, 'three media servers')

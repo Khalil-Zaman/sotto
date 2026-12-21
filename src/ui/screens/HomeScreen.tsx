@@ -6,6 +6,7 @@ import { formatListTime } from '../format'
 import { navigate, requestInviteSheet } from '../router'
 import { Avatar, Button, GroupAvatar, TopBar } from '../components/common'
 import { ClockIcon, DoubleCheckIcon, GearIcon, LockIcon, PlusIcon } from '../components/icons'
+import { NotificationPrompt } from '../components/Notifications'
 import { MoveChats } from '../components/MoveChats'
 import { NewChatSheet } from '../components/sheets'
 
@@ -33,11 +34,14 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
         {snap.rooms.length === 0 ? (
           <EmptyState onCreate={() => setNewOpen(true)} />
         ) : (
+          <>
+          <NotificationPrompt />
           <ul className="divide-y divide-slate-900/5 dark:divide-white/5">
             {snap.rooms.map((room) => (
               <ConversationRow key={room.id} room={room} pending={snap.status[room.id]?.pendingCount ?? 0} />
             ))}
           </ul>
+          </>
         )}
       </main>
 

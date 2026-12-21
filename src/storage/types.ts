@@ -1,6 +1,6 @@
 import type { Identity } from '../crypto/identity'
 import type { InboxKey } from '../crypto/direct'
-import type { DeviceHello, EventType, InnerEvent, SealedEvent } from '../protocol/schema'
+import type { DeviceHello, PushNotice, PushSub, EventType, InnerEvent, SealedEvent } from '../protocol/schema'
 
 export interface Profile {
   name: string
@@ -23,6 +23,8 @@ export interface SelfRecord {
   profile: Profile
   settings: Settings
   createdAt: number
+  /** This browser's notification address. Never leaves with a chat transfer. */
+  push?: PushSub
   /** Identity came from a backup, so rooms joined by link may already hold our events. */
   restored?: true
 }
@@ -40,6 +42,10 @@ export interface RoomRecord {
   /** Offline delivery choice for this chat. Missing follows the setting. */
   mailboxChoice?: boolean
   deletions?: Deletion[]
+  /** Latest notification address from each member. */
+  pushTargets?: PushNotice[]
+  /** The address this room last got from us ('' = withdrawn). Never leaves with a chat transfer. */
+  pushSent?: { endpoint: string; ts: number }
   /**
    * Set when a restored identity joins a room. 'syncing' blocks sending until a
    * member has told us which sequence numbers we already used.

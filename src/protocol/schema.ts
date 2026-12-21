@@ -391,6 +391,42 @@ export function isMailPacket(x: unknown): x is MailPacket {
   return f === undefined || (isObj(f) && hasOnlyKeys(f, ['key', 'size', 'hash']) && hex(f.hash, 64) && isB64u(f.key, 32) && isInt(f.size, 29, maxBlobBytes))
 }
 
+// Notification addresses travel in their own relay packet, not as events, so
+// clients that predate them skip the packet and nothing else changes.
+export interface PushSub {
+  endpoint: string
+  /** the browser's encryption key and secret for this subscription */
+  p256dh: string
+  auth: string
+  /** the owner's VAPID pair, so members can send without any server key */
+  vapid: { pub: string; key: string }
+}
+/** Where to notify one person. sub: null withdraws it. */
+export interface PushNotice { from: string; ts: number; sub: PushSub | null; sig: string }
+export interface PushPacket { v: 1; until: number; push: PushNotice }
+
+export function isPushSub(x: unknown): x is PushSub {
+  if (!isObj(x) || !hasOnlyKeys(x, ['endpoint', 'p256dh', 'auth', 'vapid']) || !isStr(x.endpoint, 1024, 10) ||
+      !isB64u(x.p256dh, 65) || !isB64u(x.auth, 16) || !isObj(x.vapid) || !hasOnlyKeys(x.vapid, ['pub', 'key']) ||
+      !isB64u(x.vapid.pub, 65) || !isB64u(x.vapid.key, 32)) return false
+  // The forwarder decides which hosts it will contact.
+  try { return /^https?:$/.test(new URL(x.endpoint).protocol) } catch { return false }
+}
+export function isPushNotice(x: unknown): x is PushNotice {
+  return isObj(x) && hasOnlyKeys(x, ['from', 'ts', 'sub', 'sig']) && isPub(x.from) && isInt(x.ts, 1) &&
+    isSig(x.sig) && (x.sub === null || isPushSub(x.sub))
+}
+export function isPushPacket(x: unknown): x is PushPacket {
+  return isObj(x) && hasOnlyKeys(x, ['v', 'until', 'push']) && x.v === 1 && isInt(x.until, 1) && isPushNotice(x.push)
+}
+
+/** Decrypted notification. `e` is the sealed message itself, left out when it doesn't fit. */
+export interface PushPayload { r: string; n: string; t?: string; e?: SealedEvent }
+export function isPushPayload(x: unknown): x is PushPayload {
+  return isObj(x) && hasOnlyKeys(x, ['r', 'n', 't', 'e']) && isRoomId(x.r) && isStr(x.n, LIMITS.displayNameChars) && cleanText(x.n) &&
+    (x.t === undefined || (isStr(x.t, LIMITS.roomTitleChars) && cleanText(x.t))) && (x.e === undefined || isSealedEvent(x.e))
+}
+
 export function isBundle(x: unknown, ids: string[], room: string): x is SealedEvent[] {
   return Array.isArray(x) && x.length === ids.length && x.length <= LIMITS.parts &&
     x.every((e, i) => isSealedEvent(e) && e.r === room && e.id === ids[i])
@@ -453,6 +489,8 @@ export function isChatTransfer(v: unknown): v is import('../storage/types').Chat
         isObj(k) && isPub(k.pub) && isB64u(k.secret, 32) && isInt(k.created)))) &&
       (r.openedDirect === undefined || (Array.isArray(r.openedDirect) && r.openedDirect.every(o =>
         isObj(o) && isEventId(o.id) && isPub(o.by) && (o.exp === undefined || isInt(o.exp))))) &&
+      (r.pushTargets === undefined || (Array.isArray(r.pushTargets) && r.pushTargets.length <= LIMITS.summarySenders &&
+        r.pushTargets.every(isPushNotice))) &&
       (r.mailboxChoice === undefined || typeof r.mailboxChoice === 'boolean') &&
       (r.recovering === undefined || r.recovering === 'syncing' || r.recovering === 'done') &&
       (r.inactive === undefined || (isObj(r.inactive) && Object.entries(r.inactive).every(([k, t]) => isPub(k) && isInt(t)))) &&

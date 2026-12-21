@@ -8,6 +8,7 @@ import { goBack } from '../router'
 import { getTheme, setTheme, type Theme } from '../theme'
 import { Avatar, Button, IconButton, Section, Sheet, Toggle, TopBar } from '../components/common'
 import { BackIcon, ChevronRight } from '../components/icons'
+import { NotificationSettings } from '../components/Notifications'
 import { MoveChats } from '../components/MoveChats'
 import { ProfileSheet } from '../components/sheets'
 
@@ -67,6 +68,8 @@ export function SettingsScreen() {
               <MoveChats />
             </div>
           </Section>
+
+          <NotificationSettings />
 
           <Section title="Privacy">
             <Toggle

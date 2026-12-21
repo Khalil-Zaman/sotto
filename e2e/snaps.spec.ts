@@ -182,7 +182,7 @@ test('offline mailbox delivers text and view-once media without overlapping sess
   await expect(a.page.locator('[data-state="queued"]')).toHaveCount(1)
   await button(a.page, 'Create snap').click()
   await upload(a.page)
-  const uploadRequest = a.page.waitForRequest(req => req.method() === 'PUT')
+  const uploadRequest = a.page.waitForRequest(req => req.method() === 'PUT' && !req.url().includes(':9/'))
   await a.page.getByLabel('Caption', { exact: true }).fill('A private sunset')
   await button(a.page, 'Send to room').click()
   await expect(a.page.getByRole('dialog').getByRole('button', { name: /View once.*Queued/ })).toBeVisible()

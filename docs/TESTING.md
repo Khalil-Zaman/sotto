@@ -43,13 +43,15 @@ shuffle delivery order and block specific peer pairs.
 `npm run e2e` builds the production bundle and serves it next to a local Nostr relay
 (`tools/dev-relay.mjs`). STUN is off, so peers connect over host candidates on one machine. Each
 person is an isolated browser context with its own IndexedDB. Every test runs twice: at a 1280×800
-desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 50 tests. Most turn offline delivery off, because a relay would mask the direct path.
+desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 52 tests. Most turn offline delivery off, because a relay would mask the direct path.
 
 | Test | Covers |
 | --- | --- |
 | two people | invite link join; secret removed from URL; presence; real-time text; read ticks; typing indicator; quoted reply; reaction; HTML shown as text |
 | three devices | the full store-and-forward story above, through the real UI, with tabs actually closed and reopened |
 | Nostr and Blossom | non-overlapping sessions exchange text, view-once photo, reply and receipts, then exercise signed deletion after simulated expiry |
+| notifications | address shared through a relay, encrypted push decrypted with separate code, real service worker verifies it and asks to show it. Display itself was checked by hand in desktop Chrome through Google's push service, not on phones |
+| photo servers | the first configured server is always down, so each offline photo proves the fallback |
 | offline delivery choices | on by default, already waiting messages go out, reconnect drains the queue, off per chat or in Settings persists across reload |
 | offline queue | message sent alone stays pending through a page reload, then flushes when a peer joins |
 | persistence | history survives reload; damaged invite links are refused with a clear message |
@@ -80,6 +82,7 @@ None of the following has been verified. Each needs a person with the devices:
 - [ ] Two phones on different mobile networks (carrier NAT, where failures without TURN are expected)
 - [ ] App backgrounded and foregrounded on iOS and Android: reconnect and sync on resume
 - [ ] Move a chat from Safari to an empty Home Screen app via Files. Check the safety code, two members and replies after reopening both apps. If storage is shared, verify the chats appear automatically.
+- [ ] Notifications with the app closed, on Android and on an iPhone Home Screen app; tap opens the chat
 - [ ] Install as a PWA on Android and iOS; offline launch of the app shell; update prompt
 - [ ] Firefox desktop and Android
 - [ ] Storage persistence prompts and behaviour per browser

@@ -32,6 +32,7 @@ jobs:
         env:
           VITE_MAILBOX_RELAY: ${{ vars.VITE_MAILBOX_RELAY }}
           VITE_BLOSSOM_ORIGIN: ${{ vars.VITE_BLOSSOM_ORIGIN }}
+          VITE_PUSH_ORIGIN: ${{ vars.VITE_PUSH_ORIGIN }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

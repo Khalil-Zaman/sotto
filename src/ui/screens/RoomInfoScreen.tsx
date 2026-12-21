@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { destinations, provider } from '../../app/mailConfig'
+import { destinations, media, provider } from '../../app/mailConfig'
 import { safetyCode } from '../../crypto/identity'
 import { deviceCompatibility } from '../../messaging/compatibility'
 import { LIMITS } from '../../protocol/schema'
@@ -56,8 +56,8 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
               <p>{controller.offlineDelivery(roomId)
                 ? 'Messages reach people even when you’re not online together. Encrypted copies wait on outside relays for up to 7 days.'
                 : 'Off. Your messages arrive only when someone who has them is online at the same time as the recipient.'}</p>
-              {!import.meta.env.VITE_BLOSSOM_ORIGIN && <p>Photos, videos and voice notes still need you online together.</p>}
-              <p>Relays can’t read messages. They see IP addresses, sizes and timing, and may keep copies longer.</p>
+              {!media.length && <p>Photos, videos and voice notes still need you online together.</p>}
+              <p>{media.length ? 'Relays and media servers can’t read or view anything.' : 'Relays can’t read messages.'} They see IP addresses, sizes and timing, and may keep copies longer.</p>
               <p className="break-all text-xs">{destinations}</p>
               {status && <p role="status" className="font-medium">{status}</p>}
               {failed && <p role="alert">Couldn’t save this setting.</p>}

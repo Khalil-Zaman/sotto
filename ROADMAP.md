@@ -11,12 +11,11 @@ No new games or snap features until this section is done.
 2. **Mailbox on several relays.** Publish to and read from two or three independent relays, and page
    past the 500-packet limit. Done.
 3. **Offline delivery on by default**, with a switch in Settings and per chat. Done for text and games.
-   Photos, videos and voice notes need a media provider: test Blossom servers and choose one.
+   Photos go to three media servers. Next: check that they keep files for a full week.
 4. **Real devices.** Work through the physical checklist in docs/TESTING.md for a week, on two phones
    over mobile data. Add TURN if connections fail, and a clear "can't connect directly" state.
-5. **Web Push**, strictly opt-in, through a small replaceable forwarding service that stores nothing.
-   This ends "no servers": update README, SECURITY.md and the rule in AGENTS.md in the same change.
-   On iPhone it needs Sotto on the Home Screen.
+5. **Notifications** through a small stateless forwarder. Built. Next: verify on a real iPhone (Sotto
+   must be on the Home Screen) and Android phone.
 
 ## 2. One person, several devices
 

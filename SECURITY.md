@@ -147,8 +147,26 @@ after nominal expiry. Direct media still uses recipient encryption inside the fi
 forward secrecy or guaranteed deletion. Clients discard expired packets. The sender stores a
 per-file authorization seed for best-effort deletion after expiry and retries for up to seven more
 days while active. Closing the app delays cleanup. Disabling, deleting local data or changing
-providers can prevent it. Interrupted sends can leave extra encrypted copies.
+providers can prevent it. Interrupted sends can leave extra encrypted copies. Each file goes to every
+configured media server.
 
 A relay can withhold traffic, lie about acceptance, flood subscriptions or return stale packets.
 Only verified inner events enter room history. A relay acknowledgement remains distinct from
 delivery. The loopback fixtures are disposable development tools. Never expose them publicly.
+
+## Notifications
+
+Off until each person turns them on. The browser creates a subscription, and Sotto shares its address
+and a signing key made for it with members of each room, signed and encrypted through the relays. Senders
+encrypt notifications in their own browser. The push service (Apple, Google, Mozilla or Microsoft) and
+the forwarder see the subscription address, client or forwarder IP, size and time, never the content.
+The message inside is still sealed with the room key and signed, and the service worker checks both
+before showing it. Its sender name and room title come from the sender's app, like a display name.
+
+Message text appears on the lock screen unless the phone is set to hide it. Members, including someone
+who has left, can keep sending notifications to an address they hold. Those that don't match a chat on
+the device show only "New activity". Turning notifications off ends the address. A member of two of
+your rooms can already recognise your key, and the shared address links them too.
+
+The forwarder accepts requests only from the app's origin and only for fixed push hosts. The origin
+check stops other websites, not scripts. It has no credentials to steal.

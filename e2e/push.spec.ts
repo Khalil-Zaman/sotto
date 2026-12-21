@@ -1,0 +1,100 @@
+import { createDecipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto'
+import { test, expect } from '@playwright/test'
+import { createChat, messages, openInvite, person, send } from './helpers'
+
+const service = `http://127.0.0.1:${Number(process.env.E2E_RELAY_PORT ?? 7791) + 1000}`
+
+/** Headless Chromium has no push service, so stand in for the browser vendor and nothing else. */
+function browserPush(id: string) {
+  const ecdh = createECDH('prime256v1')
+  const pub = ecdh.generateKeys()
+  const auth = randomBytes(16)
+  const open = (body: Buffer) => {
+    const sender = body.subarray(21, 86)
+    const root = Buffer.from(hkdfSync('sha256', ecdh.computeSecret(sender), auth, Buffer.concat([Buffer.from('WebPush: info\0'), pub, sender]), 32))
+    const derive = (info: string, n: number) => Buffer.from(hkdfSync('sha256', root, body.subarray(0, 16), info, n))
+    const cipher = createDecipheriv('aes-128-gcm', derive('Content-Encoding: aes128gcm\0', 16), derive('Content-Encoding: nonce\0', 12))
+    cipher.setAuthTag(body.subarray(-16))
+    return Buffer.concat([cipher.update(body.subarray(86, -16)), cipher.final()]).subarray(0, -1).toString()
+  }
+  const init = { endpoint: `${service}/send/${id}`, p256dh: [...pub], auth: [...auth] }
+  return { open, init }
+}
+
+test('a closed app gets a notification with the message, and its chat has the message', async ({ browser, baseURL }) => {
+  const a = await person(browser, 'Alice', { offline: true })
+  const b = await person(browser, 'Bob', { offline: true })
+  const id = randomBytes(8).toString('hex')
+  const { open, init } = browserPush(id)
+  await b.context.grantPermissions(['notifications'], { origin: new URL(baseURL!).origin })
+  await b.context.addInitScript(({ endpoint, p256dh, auth }) => {
+    // Headless Chromium grants the request but keeps telling pages 'denied'.
+    Object.defineProperty(Notification, 'permission', { get: () => localStorage.getItem('test-asked') ? 'granted' : 'default' })
+    Notification.requestPermission = async () => { localStorage.setItem('test-asked', '1'); return 'granted' }
+    let live = localStorage.getItem('test-sub') === '1'
+    const sub = { endpoint, getKey: (n: string) => new Uint8Array(n === 'auth' ? auth : p256dh).buffer,
+      unsubscribe: async () => { live = false; localStorage.removeItem('test-sub'); return true } }
+    PushManager.prototype.subscribe = async () => { live = true; localStorage.setItem('test-sub', '1'); return sub as unknown as PushSubscription }
+    PushManager.prototype.getSubscription = async () => live ? sub as unknown as PushSubscription : null
+  }, init)
+  await b.page.reload()
+
+  await openInvite(b, await createChat(a.page))
+  await b.page.goto('./#/')
+  await b.page.getByRole('button', { name: 'Turn on', exact: true }).click()
+  await expect(b.page.getByText('Get a notification when someone messages you.')).toHaveCount(0)
+  await b.page.goto('./#/settings')
+  await expect(b.page.getByRole('switch', { name: /New messages/ })).toBeChecked()
+  // Alice learns the address through the relay before Bob leaves.
+  const targets = () => a.page.evaluate(() => new Promise<number>(resolve => {
+    const open = indexedDB.open('sotto')
+    open.onsuccess = () => {
+      const all = open.result.transaction('rooms').objectStore('rooms').getAll()
+      all.onsuccess = () => { open.result.close(); resolve(all.result[0]?.pushTargets?.length ?? 0) }
+    }
+  }))
+  await expect.poll(async () => {
+    await a.page.evaluate(() => window.dispatchEvent(new Event('online')))
+    return targets()
+  }, { timeout: 30_000 }).toBe(1)
+  await b.page.goto('about:blank')
+  await expect(a.page.getByTestId('chat-title')).toBeVisible()
+  await send(a.page, 'Dinner at 8?')
+
+  type Received = { to: string; headers: Record<string, string>; body: string }
+  const received = async () => (await (await fetch(service + '/received')).json() as Received[]).filter(r => r.to === id)
+  await expect.poll(async () => (await received()).length, { timeout: 30_000 }).toBe(1)
+  const [push] = await received()
+  expect(push!.headers['content-encoding']).toBe('aes128gcm')
+  expect(push!.headers.authorization).toMatch(/^vapid t=/)
+  const data = open(Buffer.from(push!.body, 'base64url'))
+  expect(data).not.toContain('Dinner') // still sealed with the room key inside the push encryption
+
+  // Hand it to Bob's real service worker, as the browser would.
+  const worker = b.context.serviceWorkers()[0]!
+  // Headless Chromium can't display notifications, so note what the worker asks for.
+  await worker.evaluate(() => {
+    const shown: unknown[] = []
+    Object.assign(globalThis, { shown })
+    ServiceWorkerRegistration.prototype.showNotification = async (title, options) => { shown.push({ title, ...options }) }
+  })
+  const cdp = await b.context.newCDPSession(b.page)
+  const registration = new Promise<string>(resolve => cdp.on('ServiceWorker.workerRegistrationUpdated', e => {
+    const r = e.registrations.find(r => !r.isDeleted)
+    if (r) resolve(r.registrationId)
+  }))
+  await cdp.send('ServiceWorker.enable')
+  await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(baseURL!).origin, registrationId: await registration, data })
+  const shown = () => worker.evaluate(() => (globalThis as unknown as { shown: { title: string; body: string; tag: string }[] }).shown)
+  await expect.poll(shown).toMatchObject([{ title: 'Alice', body: 'Dinner at 8?' }])
+
+  // Opening that chat finds the message.
+  await a.context.close()
+  await b.page.goto('./#/c/' + (await shown())[0]!.tag)
+  await expect(messages(b.page)).toHaveText(['Dinner at 8?'])
+
+  await b.page.goto('./#/settings')
+  await b.page.getByText('New messages', { exact: true }).click()
+  await expect(b.page.getByRole('switch', { name: /New messages/ })).not.toBeChecked()
+  await b.context.close()
+})

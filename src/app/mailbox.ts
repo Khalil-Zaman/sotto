@@ -1,15 +1,18 @@
 import { fromB64u, toB64u } from '../crypto/encoding'
 import { mailboxKeys, pack, signRelay, unpack, verifyRelay } from '../crypto/mail'
 import { deriveRoomKeys } from '../crypto/room'
+import { signNotice, verifyNotice } from '../crypto/push'
 import { openEvent } from '../crypto/seal'
 import type { RoomEngine } from '../messaging/engine'
 import { Blossom } from '../network/blossom'
 import { relays, media, provider } from './mailConfig'
 import { exchange, mailKind } from '../network/relay'
-import { isBundle, isMailPacket, LIMITS, type MailPacket, type RelayEvent, type SnapBody } from '../protocol/schema'
-import type { StoredEvent } from '../storage/types'
+import { isBundle, isMailPacket, isPushPacket, LIMITS, type MailPacket, type PushPacket, type PushSub, type RelayEvent, type SnapBody } from '../protocol/schema'
+import type { SelfRecord, StoredEvent } from '../storage/types'
 
 const week = 7 * 86400000
+/** Our notification address, refreshed well before relays drop it. */
+const announceEvery = 2 * 86400000
 const seconds = (time: number) => String(Math.floor(time / 1000))
 type Post = {
   content: string
@@ -20,12 +23,13 @@ type Post = {
   /** at least one relay has it, so the message shows as queued */
   queued: boolean
   refused: number
+  accepted: () => Promise<void>
 }
 type Link = { url: string; since: number; failed: number; retry: number }
 
 export class Mailbox {
   private cancel = new AbortController()
-  private blossom = media ? new Blossom(media, this.cancel.signal) : undefined
+  private blossom = media.length ? new Blossom(media, this.cancel.signal) : undefined
   private timer?: ReturnType<typeof setTimeout>
   private running = false
   private again = false
@@ -38,7 +42,8 @@ export class Mailbox {
   private posts = new Map<string, Post>()
   status = 'Connecting…'
 
-  constructor(private engine: RoomEngine, private self: string, private notify: () => void) {
+  constructor(private engine: RoomEngine, private self: string, private notify: () => void,
+    private hooks: { self?: () => SelfRecord; push?: () => PushSub | undefined; queued?: (id: string) => void } = {}) {
     engine.onOutgoing = this.wake
     this.wake()
   }
@@ -129,6 +134,7 @@ export class Mailbox {
         ok = false
       }
     }
+    await this.announce(key, now)
     // A packet keeps its place until every relay has it, but one that is
     // already queued somewhere may be dropped to bound memory.
     for (const [id, post] of this.posts) {
@@ -181,7 +187,7 @@ export class Mailbox {
         post.waiting.delete(link.url)
         if (!post.queued) {
           post.queued = true
-          await this.engine.markQueued(id, post.until)
+          await post.accepted()
         }
       } else post.refused++
       // Stop offering a packet one relay keeps refusing once another holds it.
@@ -214,6 +220,39 @@ export class Mailbox {
     return { clean, sent: accepted.size > 0 }
   }
 
+  /** Tell the room where to notify us, or that we've stopped. */
+  private async announce(key: Uint8Array, now: number) {
+    const self = this.hooks.self?.()
+    if (!self || this.posts.has('push')) return
+    const sub = this.withdrawn ? undefined : this.hooks.push?.()
+    const endpoint = sub?.endpoint ?? ''
+    const sent = this.engine.getRoom().pushSent
+    if ((sent?.endpoint ?? '') === endpoint && (!sub || sent!.ts + announceEvery > now)) return
+    const until = now + week
+    const packet: PushPacket = { v: 1, until, push: signNotice(self.identity, this.engine.roomId, sub ?? null, now) }
+    this.posts.set('push', { content: toB64u(await pack(packet, key)), until, waiting: new Set(relays), queued: false, refused: 0,
+      accepted: () => this.engine.markPushSent(endpoint, now) })
+  }
+
+  private withdrawn = false
+  /** Leaving: ask members to stop notifying us here. Best effort, and brief. */
+  async withdraw() {
+    if (!this.engine.getRoom().pushSent?.endpoint) return
+    this.withdrawn = true
+    this.posts.delete('push')
+    const deadline = Date.now() + 3000
+    while (this.engine.getRoom().pushSent?.endpoint && Date.now() < deadline) {
+      this.wake()
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }
+
+  /** The notification address changed, so replace one still on its way. */
+  repush() {
+    this.posts.delete('push')
+    this.wake()
+  }
+
   private async prepare(e: StoredEvent, byId: Map<string, StoredEvent>, key: Uint8Array): Promise<Post> {
     const until = Math.min(e.exp ?? Infinity, e.ts + week)
     const packet: MailPacket = { v: 1, until, event: e.sealed! }
@@ -225,13 +264,23 @@ export class Mailbox {
       })
       packet.file = await this.blossom!.upload(parts, until, job => this.engine.trackDeletion(job))
     }
-    return { content: toB64u(await pack(packet, key)), until, waiting: new Set(relays), queued: false, refused: 0 }
+    return { content: toB64u(await pack(packet, key)), until, waiting: new Set(relays), queued: false, refused: 0,
+      accepted: async () => {
+        await this.engine.markQueued(e.id, until)
+        this.hooks.queued?.(e.id)
+      } }
   }
 
   private async receive(e: RelayEvent, tag: string, key: Uint8Array, encKey: CryptoKey) {
     if (e.kind !== mailKind || e.tags[0]?.[0] !== 't' || e.tags[0][1] !== tag ||
         e.tags[1]?.[0] !== 'expiration' || Number(e.tags[1][1]) * 1000 <= Date.now() || !await verifyRelay(e)) return
     const packet = await unpack(fromB64u(e.content), key)
+    if (isPushPacket(packet)) {
+      const { push } = packet
+      if (push.from !== this.self && push.ts <= Date.now() + LIMITS.futureSkewMs && verifyNotice(this.engine.roomId, push))
+        await this.engine.savePushTarget(push)
+      return
+    }
     if (!isMailPacket(packet) || seconds(packet.until) !== e.tags[1][1] || packet.until <= Date.now()) return
     const { event, file } = packet
     const room = this.engine.getRoom()

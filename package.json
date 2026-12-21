@@ -37,6 +37,8 @@
     "vite": "^8.4.4",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2",
+    "workbox-precaching": "^7.4.1",
+    "workbox-routing": "^7.4.1",
     "ws": "^8.23.4"
   },
   "type": "module",

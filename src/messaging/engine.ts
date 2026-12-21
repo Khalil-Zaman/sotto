@@ -26,6 +26,7 @@ import {
   LIMITS,
   parseFrame,
   versionFor,
+  type PushNotice,
   type BodyByType,
   type EventType,
   type DeviceHello,
@@ -347,6 +348,35 @@ export class RoomEngine {
     })
     this.emit()
   }
+
+  /** Remember where to notify a member. Newest signed notice wins, including a withdrawal. */
+  async savePushTarget(notice: PushNotice) {
+    await this.locked(async () => {
+      const targets = this.room.pushTargets ?? []
+      const old = targets.find(t => t.from === notice.from)
+      if (!this.running || (old && old.ts >= notice.ts)) return
+      await this.updateRoom({ pushTargets: [...targets.filter(t => t !== old), notice].slice(-LIMITS.summarySenders) })
+    })
+  }
+
+  /** The push service says this address is gone. */
+  async dropPushTarget(notice: PushNotice) {
+    await this.locked(() => this.updateRoom({ pushTargets: this.room.pushTargets?.filter(t => t.sig !== notice.sig) }))
+  }
+
+  async markPushSent(endpoint: string, ts: number) {
+    await this.locked(async () => {
+      if (this.running) await this.updateRoom({ pushSent: { endpoint, ts } })
+    })
+  }
+
+  /** A connected device of this person confirmed it stored the event. */
+  reached(pub: string, id: string) {
+    return [...this.peerPub].some(([peer, p]) => p === pub && this.peerHas.get(peer)?.has(id))
+  }
+
+  /** A new message arrived straight from a connected device, not as history. */
+  onLive?: (e: StoredEvent) => void
 
   async chooseMailbox(on: boolean) {
     await this.locked(() => this.updateRoom({ mailboxChoice: on }))
@@ -964,6 +994,7 @@ export class RoomEngine {
       if (e.from !== self && e.type === 'chat' && !e.gone) this.pendingDelivered.add(e.id)
     }
     if (this.pendingDelivered.size) this.scheduleReceipts()
+    if (!isSyncBatch) for (const e of fresh) if (e.from !== self && !e.gone) this.onLive?.(e)
 
     // Eager relay of live (non-sync) traffic to peers that may not have it:
     // skip the peer it came from, the author, and peers known to hold it.

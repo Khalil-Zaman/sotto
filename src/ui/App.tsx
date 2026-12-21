@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { parseInviteHash } from '../app/invite'
+import { isRoomId } from '../protocol/schema'
 import { applyUpdate, onUpdateReady } from '../pwa/register'
 import { useController, useSnapshot } from './context'
 import { navigate, useRoute } from './router'
@@ -41,6 +42,16 @@ export function App() {
     window.addEventListener('hashchange', handle)
     return () => window.removeEventListener('hashchange', handle)
   }, [snap.phase, controller])
+
+  // A tapped notification reuses this window.
+  useEffect(() => {
+    const open = (e: MessageEvent) => {
+      const roomId: unknown = (e.data as { openRoom?: unknown } | null)?.openRoom
+      if (isRoomId(roomId)) navigate({ name: 'chat', roomId })
+    }
+    navigator.serviceWorker?.addEventListener('message', open)
+    return () => navigator.serviceWorker?.removeEventListener('message', open)
+  }, [])
 
   if (snap.phase === 'paused') return <PausedMove />
   if (snap.phase === 'loading') return <Centered><Spinner size={28} /></Centered>
