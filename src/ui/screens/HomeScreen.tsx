@@ -1,3 +1,4 @@
+import { provider } from '../../app/mailConfig'
 import { useState } from 'react'
 import type { RoomView } from '../../messaging/view'
 import { useSnapshot } from '../context'
@@ -141,8 +142,9 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
       <div className="mt-3 w-full"><MoveChats /></div>
       <p className="mt-6 flex items-start gap-2 text-left text-xs text-slate-500 dark:text-slate-400">
         <LockIcon size={14} className="mt-0.5 shrink-0" />
-        Messages only travel when people are online. If everyone who has a message is offline, it waits
-        until one of them opens the app.
+        {provider
+          ? 'End-to-end encrypted. If someone is offline, encrypted copies wait on outside relays for up to 7 days. You can turn this off in Settings.'
+          : 'Messages only travel when people are online. If everyone who has a message is offline, it waits until one of them opens the app.'}
       </p>
     </div>
   )

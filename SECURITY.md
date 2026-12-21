@@ -132,9 +132,10 @@ review by someone other than the author (`.github/CODEOWNERS`; enable "Require r
 in branch protection). AI-generated changes to these areas need the same human review.
 
 
-## Optional offline delivery
+## Offline delivery
 
-Opt-in applies per browser and room. Other members can independently enable storage for their own
+It is on by default when a deployment configures relays, and can be turned off per browser or per room.
+That choice covers your own events only. Other members' settings decide storage for their own
 outgoing activity, including replies and receipts. A stable opaque topic links packets for one room.
 Every configured relay receives a copy, so each added relay is one more operator who sees this.
 Nostr operators see client IPs, packet sizes, times and requested expirations. Blossom sees IPs,

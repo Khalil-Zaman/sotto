@@ -327,13 +327,29 @@ export class RoomEngine {
     this.emit()
   }
 
-  async configureMailbox(provider?: string) {
+  /**
+   * Turn offline delivery on with these providers, or off. New providers keep
+   * the starting point. `waiting` also includes messages nobody has received yet.
+   */
+  async configureMailbox(provider?: string, waiting = false) {
     if (this.recovering) throw Error(RECOVERING)
-    await this.locked(() => this.updateRoom({
-      mailbox: provider ? { provider, after: this.room.seq } : undefined,
-      deletions: provider && this.room.mailbox?.provider === provider ? this.room.deletions : undefined,
-    }))
+    await this.locked(async () => {
+      const old = this.room.mailbox
+      let after = old?.after ?? this.room.seq
+      if (provider && !old && waiting) {
+        for (const e of await this.events())
+          if (e.from === this.identity.publicKey && !e.acked && !e.gone) after = Math.min(after, e.seq - 1)
+      }
+      await this.updateRoom({
+        mailbox: provider ? { provider, after } : undefined,
+        deletions: provider && old?.provider === provider ? this.room.deletions : undefined,
+      })
+    })
     this.emit()
+  }
+
+  async chooseMailbox(on: boolean) {
+    await this.locked(() => this.updateRoom({ mailboxChoice: on }))
   }
 
   async trackDeletion(job: import('../storage/types').Deletion, done = false) {

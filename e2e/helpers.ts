@@ -6,13 +6,23 @@ export interface Person {
   page: Page
 }
 
-/** A person = an isolated browser context (own IndexedDB, own identity). */
-export async function person(browser: Browser, name: string): Promise<Person> {
+/**
+ * A person = an isolated browser context (own IndexedDB, own identity).
+ * Offline delivery is on by default in the app. Most tests check the direct
+ * path, which a relay would mask, so they turn it off unless they ask for it.
+ */
+export async function person(browser: Browser, name: string, { offline = false } = {}): Promise<Person> {
   const context = await browser.newContext()
   const page = await context.newPage()
   page.on('pageerror', (err) => console.log(`[${name}] pageerror: ${err.message}`))
   await page.goto('./')
   await setName(page, name)
+  if (!offline) {
+    await page.goto('./#/settings')
+    await page.getByText('Offline delivery', { exact: true }).click()
+    await expect(page.getByRole('switch', { name: /Offline delivery/ })).not.toBeChecked()
+    await page.goto('./#/')
+  }
   return { name, context, page }
 }
 

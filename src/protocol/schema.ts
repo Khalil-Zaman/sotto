@@ -437,7 +437,8 @@ export function isChatTransfer(v: unknown): v is import('../storage/types').Chat
   if (!isObj(self.identity) || !isPub(self.identity.publicKey) || !isB64u(self.identity.secretKey, 32) ||
       (self.personKey !== undefined && self.personKey !== self.identity.publicKey) ||
       !validBody('profile', self.profile) || !isInt(self.createdAt) || !isObj(self.settings) ||
-      typeof self.settings.readReceipts !== 'boolean') return false
+      typeof self.settings.readReceipts !== 'boolean' ||
+      !['undefined', 'boolean'].includes(typeof self.settings.offlineDelivery)) return false
   if (!Array.isArray(v.clocks) || !v.clocks.every(c => isObj(c) &&
       isRoomId(c.room) && isInt(c.seq) && isInt(c.lamport))) return false
   if (!Array.isArray(v.rooms) || !v.rooms.length || !v.rooms.every(r => isObj(r) &&
@@ -452,6 +453,7 @@ export function isChatTransfer(v: unknown): v is import('../storage/types').Chat
         isObj(k) && isPub(k.pub) && isB64u(k.secret, 32) && isInt(k.created)))) &&
       (r.openedDirect === undefined || (Array.isArray(r.openedDirect) && r.openedDirect.every(o =>
         isObj(o) && isEventId(o.id) && isPub(o.by) && (o.exp === undefined || isInt(o.exp))))) &&
+      (r.mailboxChoice === undefined || typeof r.mailboxChoice === 'boolean') &&
       (r.recovering === undefined || r.recovering === 'syncing' || r.recovering === 'done') &&
       (r.inactive === undefined || (isObj(r.inactive) && Object.entries(r.inactive).every(([k, t]) => isPub(k) && isInt(t)))) &&
       (r.mailbox === undefined || (isObj(r.mailbox) && isStr(r.mailbox.provider, 2048) && isInt(r.mailbox.after))) &&

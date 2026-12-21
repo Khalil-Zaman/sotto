@@ -11,6 +11,8 @@ export interface Profile {
 export interface Settings {
   /** Send read receipts. Delivery receipts are always sent. */
   readReceipts: boolean
+  /** Offline delivery for chats without their own choice. Missing means on. */
+  offlineDelivery?: boolean
 }
 
 export interface SelfRecord {
@@ -35,6 +37,8 @@ export interface RoomRecord {
   /** Last signed device capability per person, including offline members. */
   deviceSupport?: { peer: string; hello: DeviceHello }[]
   mailbox?: { provider: string; after: number }
+  /** Offline delivery choice for this chat. Missing follows the setting. */
+  mailboxChoice?: boolean
   deletions?: Deletion[]
   /**
    * Set when a restored identity joins a room. 'syncing' blocks sending until a

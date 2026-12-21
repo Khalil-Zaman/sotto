@@ -236,7 +236,7 @@ function EmptyChat({ room, status, onInvite }: { room: RoomView; status?: Engine
         {alone
           ? 'Share the invite link so others can join this room.'
           : status?.online.length
-            ? 'Messages are end-to-end encrypted and go straight to their device.'
+            ? 'Messages are end-to-end encrypted.'
             : 'Nobody else is online right now. Check delivery info on a message for its status.'}
       </p>
       {alone && (

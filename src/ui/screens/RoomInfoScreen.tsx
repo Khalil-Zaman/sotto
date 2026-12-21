@@ -53,19 +53,19 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
         <div className="mx-auto max-w-xl px-4 py-5">
           {provider && <Section title="Offline delivery">
             <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
-              <p>Each person enables this on their device. Queue your profile, inbox public key and new room activity
-                {import.meta.env.VITE_BLOSSOM_ORIGIN ? ' including media' : ' excluding media'} for up to 7 days.
-                Keep Sotto open until you see Queued.</p>
-              <p>Providers see IP addresses, sizes and timing. They may drop or retain encrypted copies.
-                Turning this off stops transfers and future cleanup requests.</p>
+              <p>{controller.offlineDelivery(roomId)
+                ? 'Messages reach people even when you’re not online together. Encrypted copies wait on outside relays for up to 7 days.'
+                : 'Off. Your messages arrive only when someone who has them is online at the same time as the recipient.'}</p>
+              {!import.meta.env.VITE_BLOSSOM_ORIGIN && <p>Photos, videos and voice notes still need you online together.</p>}
+              <p>Relays can’t read messages. They see IP addresses, sizes and timing, and may keep copies longer.</p>
               <p className="break-all text-xs">{destinations}</p>
               {status && <p role="status" className="font-medium">{status}</p>}
               {failed && <p role="alert">Couldn’t save this setting.</p>}
-              <Button disabled={saving} variant={status ? 'secondary' : 'primary'} onClick={() => {
+              <Button disabled={saving} variant={controller.offlineDelivery(roomId) ? 'secondary' : 'primary'} onClick={() => {
                 setSaving(true)
                 setFailed(false)
                 void controller.toggleMailbox(roomId).catch(() => setFailed(true)).finally(() => setSaving(false))
-              }}>{status ? 'Disable offline delivery' : 'Enable offline delivery'}</Button>
+              }}>{controller.offlineDelivery(roomId) ? 'Turn off for this chat' : 'Turn on for this chat'}</Button>
             </div>
           </Section>}
           <Section title="Name">

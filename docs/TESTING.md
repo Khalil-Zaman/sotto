@@ -43,14 +43,14 @@ shuffle delivery order and block specific peer pairs.
 `npm run e2e` builds the production bundle and serves it next to a local Nostr relay
 (`tools/dev-relay.mjs`). STUN is off, so peers connect over host candidates on one machine. Each
 person is an isolated browser context with its own IndexedDB. Every test runs twice: at a 1280×800
-desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 48 tests.
+desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 50 tests. Most turn offline delivery off, because a relay would mask the direct path.
 
 | Test | Covers |
 | --- | --- |
 | two people | invite link join; secret removed from URL; presence; real-time text; read ticks; typing indicator; quoted reply; reaction; HTML shown as text |
 | three devices | the full store-and-forward story above, through the real UI, with tabs actually closed and reopened |
 | Nostr and Blossom | non-overlapping sessions exchange text, view-once photo, reply and receipts, then exercise signed deletion after simulated expiry |
-| consent and retry | history before opt-in stays local, reconnect drains the queue, disabling persists across reload |
+| offline delivery choices | on by default, already waiting messages go out, reconnect drains the queue, off per chat or in Settings persists across reload |
 | offline queue | message sent alone stays pending through a page reload, then flushes when a peer joins |
 | persistence | history survives reload; damaged invite links are refused with a clear message |
 | device identity upgrade | legacy profile, safety code, chat continuity, two members, signed device compatibility |

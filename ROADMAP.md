@@ -10,8 +10,8 @@ No new games or snap features until this section is done.
 1. **Reliability fixes.** Bounded clocks, safe restore from a backup and inactive members. Done.
 2. **Mailbox on several relays.** Publish to and read from two or three independent relays, and page
    past the 500-packet limit. Done.
-3. **Turn offline delivery on.** Choose providers, set the build variables on the live deployment and
-   offer the setting when a room is created. The live build has no provider configured today.
+3. **Offline delivery on by default**, with a switch in Settings and per chat. Done for text and games.
+   Photos, videos and voice notes need a media provider: test Blossom servers and choose one.
 4. **Real devices.** Work through the physical checklist in docs/TESTING.md for a week, on two phones
    over mobile data. Add TURN if connections fail, and a clear "can't connect directly" state.
 5. **Web Push**, strictly opt-in, through a small replaceable forwarding service that stores nothing.

@@ -352,8 +352,8 @@ Neither the room protocol nor invitation links carry transfer data.
 
 ## Optional mailbox adapter v1
 
-The AppController attaches one Mailbox to an opted-in room. WebRTC still sends immediately.
-The adapter reads committed events authored by this device after the consent sequence, plus
+The AppController attaches one Mailbox to each room unless it is turned off in Settings or for that room. WebRTC still sends immediately.
+The adapter reads committed events authored by this device after the room's starting sequence, plus
 the latest profile and public inbox key. It wakes on send, resume and an open-app 30-second timer.
 This is a separate transport format. Existing WebRTC frames, signed events, key labels and
 version negotiation are unchanged.

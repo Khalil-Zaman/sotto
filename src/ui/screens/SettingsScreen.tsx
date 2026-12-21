@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { localDevice } from '../../crypto/devices'
 import { safetyCode } from '../../crypto/identity'
+import { provider } from '../../app/mailConfig'
 import { useController, useSnapshot } from '../context'
 import { formatBytes } from '../format'
 import { goBack } from '../router'
@@ -74,6 +75,12 @@ export function SettingsScreen() {
               checked={self.settings.readReceipts}
               onChange={(v) => void controller.updateSettings({ ...self.settings, readReceipts: v })}
             />
+            {provider && <Toggle
+              label="Offline delivery"
+              description="Deliver messages when you're not online together. Encrypted copies wait on outside relays, which see your IP address, sizes and timing. You can change this per chat."
+              checked={self.settings.offlineDelivery ?? true}
+              onChange={(v) => void controller.updateSettings({ ...self.settings, offlineDelivery: v })}
+            />}
           </Section>
 
           <Section title="Appearance">
@@ -99,7 +106,7 @@ export function SettingsScreen() {
           <Section title="Your data">
             <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
               <p>
-                Your identity and every chat live only in this browser. There is no account and no cloud copy.
+                Your identity and every chat live only in this browser. There is no account and no cloud backup.
                 <strong className="text-slate-900 dark:text-white">
                   {' '}
                   Clearing site data, using private browsing, or uninstalling deletes them for good.

@@ -114,7 +114,7 @@ project-owned backend infrastructure and zero recurring cost:
 - **End-to-end encrypted and signed.** AES-256-GCM per room, Ed25519 signatures per sender.
 - **Store-and-forward.** If Alice sends while Bob is offline, Charlie's device keeps the encrypted
   message and hands it to Bob later, even after Alice has gone.
-- **Local-first.** History lives in IndexedDB. Offline delivery optionally stores encrypted copies with external providers.
+- **Local-first.** History lives in IndexedDB. Offline delivery, on by default where a deployment configures it, leaves encrypted copies with outside relays for up to seven days.
 - **Installable PWA** with an offline app shell, light and dark themes, phone and desktop layouts.
 
 > **Status: experimental.** Not independently security reviewed. Don't rely on it where your safety
@@ -137,15 +137,15 @@ which messages each holds, so anything missing flows across. See [ARCHITECTURE.m
 ## Receive messages after the sender leaves
 
 Direct delivery works by default. Two devices must overlap for WebRTC to transfer data, though another
-member with a copy can fill in for the sender. With optional offline delivery, each person opens
-**Chat details → Enable offline delivery** on their device. Both need the same providers. The sender
+member with a copy can fill in for the sender. Where a deployment configures relays, offline delivery is
+on by default. Turn it off in **Settings**, or for one chat in **Chat details**. The sender
 can close Sotto once the message or snap says **Queued**. This means the relay accepted it.
 **Delivered** still requires signed receipts. Open Sotto to collect messages. There is no background
 listener or push notification.
 
-Enabling includes your current profile and inbox public key plus new messages, receipts, moves,
-reactions and, when configured, media. Older conversations and previously pending messages stay
-on the direct path. A photo uses its own upload, so wait for its status in **Snaps**.
+It covers your current profile and inbox public key plus new messages, receipts, moves, reactions
+and, when configured, media. In chats from before it was available, it starts at your oldest message
+nobody has received yet. If you turn it off and on again, messages in between stay on the direct path. A photo uses its own upload, so wait for its status in **Snaps**.
 Sotto accepts queued copies for up to seven days or until the item's earlier expiry.
 Relays can discard data early or retain it longer. Anyone with the invite can retrieve room content.
 View-once limits depend on cooperating clients.
@@ -162,7 +162,7 @@ VITE_BLOSSOM_ORIGIN=https://media.example.org
 
 Replace the example origins with providers you operate or trust. Use origins without a path or
 trailing slash. Leaving the relay unset hides the option. Omitting Blossom keeps media direct.
-Changing either provider requires a fresh opt-in. No Sotto account or Cloudflare storage is required.
+Everyone needs the same providers. Chats switch to a new set once the updated app is opened. No Sotto account or Cloudflare storage is required.
 
 - The Nostr relay must accept regular kind 4578 events, filter by `#t`, retain history and return
   NIP-01 OK and EOSE responses. Check rate limits, retention and provider terms. The client pages

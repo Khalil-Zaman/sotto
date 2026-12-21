@@ -209,17 +209,45 @@ export class AppController {
     engine.subscribe(() => this.scheduleRefresh(room.id))
     await this.refreshView(room.id)
     void engine.start().catch((err) => console.error('room start failed', err))
-    if (provider && room.mailbox?.provider === provider) {
-      try { await this.openMailbox(room.id, engine) }
-      catch { console.warn('Offline delivery module unavailable') }
-    }
+    await this.applyMailbox(room.id)
     return engine
   }
 
-  private async openMailbox(id: string, engine: RoomEngine) {
-    const { Mailbox } = await import('./mailbox')
-    if (this.engines.get(id) !== engine || !engine.getRoom().mailbox || this.mailboxes.has(id)) return
-    this.mailboxes.set(id, new Mailbox(engine, localDevice(this.self).device, () => this.publish()))
+  /** On unless turned off for this chat or in Settings. */
+  offlineDelivery(id: string) {
+    return this.engines.get(id)?.getRoom().mailboxChoice ?? this.self.settings.offlineDelivery ?? true
+  }
+
+  private mailboxWork = new Map<string, Promise<void>>()
+  private waitingMailbox = new Set<string>()
+
+  /** Start or stop a chat's mailbox to match the current choice, one change at a time. */
+  private applyMailbox(id: string) {
+    const work = (this.mailboxWork.get(id) ?? Promise.resolve()).then(async () => {
+      const engine = this.engines.get(id)
+      // A restored identity can't send yet. refreshView tries again once it can.
+      if (!engine || !provider) return
+      if (engine.recovering) {
+        this.waitingMailbox.add(id)
+        return
+      }
+      const current = this.mailboxes.get(id)
+      const { mailbox, mailboxChoice } = engine.getRoom()
+      if (!this.offlineDelivery(id)) {
+        current?.stop()
+        this.mailboxes.delete(id)
+        if (mailbox) await engine.configureMailbox()
+      } else if (!current) {
+        // Someone who turned it back on chose what stays direct. By default,
+        // messages already waiting are exactly the ones worth queueing.
+        if (mailbox?.provider !== provider) await engine.configureMailbox(provider, mailboxChoice === undefined)
+        const { Mailbox } = await import('./mailbox')
+        if (this.engines.get(id) !== engine || !this.offlineDelivery(id)) return
+        this.mailboxes.set(id, new Mailbox(engine, localDevice(this.self).device, () => this.publish()))
+      }
+    }).catch(() => console.warn('Offline delivery could not start'))
+    this.mailboxWork.set(id, work)
+    return work
   }
 
   mailboxStatus(id: string) {
@@ -229,12 +257,8 @@ export class AppController {
   async toggleMailbox(id: string) {
     const engine = this.engines.get(id)
     if (!engine || !provider) return
-    const current = this.mailboxes.get(id)
-    await engine.configureMailbox(current ? undefined : provider)
-    if (current) {
-      current.stop()
-      this.mailboxes.delete(id)
-    } else await this.openMailbox(id, engine)
+    await engine.chooseMailbox(!this.offlineDelivery(id))
+    await this.applyMailbox(id)
     this.publish()
   }
 
@@ -252,6 +276,10 @@ export class AppController {
   private async refreshView(roomId: string) {
     const engine = this.engines.get(roomId)
     if (!engine) return
+    if (this.waitingMailbox.has(roomId) && !engine.recovering) {
+      this.waitingMailbox.delete(roomId)
+      void this.applyMailbox(roomId)
+    }
     const online = new Set(engine.status().online.map((p) => p.pub))
     const view = buildRoomView(engine.getRoom(), await engine.events(), engine.localDevice.person, online, this.views.get(roomId))
     if (!this.engines.has(roomId)) return
@@ -330,6 +358,7 @@ export class AppController {
   async updateSettings(settings: Settings) {
     this.self = { ...this.self, settings }
     await this.store.saveSelf(this.self)
+    await Promise.all([...this.engines.keys()].map((id) => this.applyMailbox(id)))
     this.publish()
   }
 
