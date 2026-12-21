@@ -1,5 +1,5 @@
 /**
- * Wire and storage schema, versions 1 and 2.
+ * Wire and storage schema, protocol 3 with v1 and v2 events.
  *
  * Two layers:
  *  - SealedEvent: what peers store and forward. Only {v, id, r, n, c} are
@@ -13,7 +13,7 @@
  */
 import { isB64u } from '../crypto/encoding'
 
-export const PROTOCOL_VERSION = 2 as const
+export const PROTOCOL_VERSION = 3 as const
 export const SNAP_LIFETIME_MS = 86_400_000
 
 export const LIMITS = {
@@ -63,7 +63,7 @@ export interface SnapBody {
 export interface ThreadBody { root: string; text: string; award?: string }
 
 export function versionFor(type: EventType) {
-  return type === 'inbox' || type === 'part' || type === 'snap' || type === 'opened' || type === 'thread' ? PROTOCOL_VERSION : 1
+  return type === 'inbox' || type === 'part' || type === 'snap' || type === 'opened' || type === 'thread' ? 2 : 1
 }
 
 export interface ChatBody {
@@ -107,7 +107,7 @@ export interface BodyByType {
 }
 
 export interface InnerEvent<T extends EventType = EventType> {
-  v: 1 | typeof PROTOCOL_VERSION
+  v: 1 | 2
   type: T
   /** room id this event belongs to (also bound as AES-GCM associated data) */
   room: string
@@ -130,7 +130,7 @@ export interface SignedInner {
 }
 
 export interface SealedEvent {
-  v: 1 | typeof PROTOCOL_VERSION
+  v: 1 | 2
   /** base64url(SHA-256(nonce || ciphertext))[0..16 bytes] */
   id: string
   /** room id */
@@ -148,7 +148,26 @@ export interface SenderCursor {
 }
 export type Summary = Record<string, SenderCursor>
 
+/** A room-scoped delegation. Only the person key can issue one. */
+export interface DeviceCertificate {
+  v: 3
+  person: string
+  device: string
+  room: string
+  sig: string
+}
+
+/** Signed proof of support for device identities, scoped to a transport session. */
+export interface DeviceHello {
+  t: 'device'
+  v: 3
+  from: string
+  ts: number
+  sig: string
+}
+
 export type Frame =
+  | DeviceHello
   /** Optional capability. A legacy peer ignores this frame. */
   | { t: 'caps'; v: 2 }
   /** Presence: proves which identity is behind a transport peer id. */
@@ -284,7 +303,7 @@ export function isSealedEvent(v: unknown): v is SealedEvent {
   return (
     isObj(v) &&
     hasOnlyKeys(v, ['v', 'id', 'r', 'n', 'c']) &&
-    (v.v === 1 || v.v === PROTOCOL_VERSION) &&
+    (v.v === 1 || v.v === 2) &&
     isEventId(v.id) &&
     isRoomId(v.r) &&
     isB64u(v.n, 12) &&
@@ -308,9 +327,22 @@ function isSummary(v: unknown): v is Summary {
   )
 }
 
+export function isDeviceCertificate(v: unknown): v is DeviceCertificate {
+  return isObj(v) && hasOnlyKeys(v, ['v', 'person', 'device', 'room', 'sig']) &&
+    v.v === PROTOCOL_VERSION && isPub(v.person) && isPub(v.device) && v.person !== v.device &&
+    isRoomId(v.room) && isSig(v.sig)
+}
+
+export function isDeviceHello(v: unknown): v is DeviceHello {
+  return isObj(v) && hasOnlyKeys(v, ['t', 'v', 'from', 'ts', 'sig']) && v.t === 'device' &&
+    v.v === PROTOCOL_VERSION && isPub(v.from) && isInt(v.ts) && isSig(v.sig)
+}
+
 export function parseFrame(v: unknown): Frame | null {
   if (!isObj(v) || typeof v.t !== 'string') return null
   switch (v.t) {
+    case 'device':
+      return isDeviceHello(v) ? v : null
     case 'caps':
       return hasOnlyKeys(v, ['t', 'v']) && v.v === 2 ? { t: 'caps', v: 2 } : null
     case 'hello':
@@ -398,6 +430,7 @@ export function isChatTransfer(v: unknown): v is import('../storage/types').Chat
   if (!isObj(v) || v.v !== 1 || !isInt(v.created) || !isObj(v.self)) return false
   const self = v.self
   if (!isObj(self.identity) || !isPub(self.identity.publicKey) || !isB64u(self.identity.secretKey, 32) ||
+      (self.personKey !== undefined && self.personKey !== self.identity.publicKey) ||
       !validBody('profile', self.profile) || !isInt(self.createdAt) || !isObj(self.settings) ||
       typeof self.settings.readReceipts !== 'boolean') return false
   if (!Array.isArray(v.clocks) || !v.clocks.every(c => isObj(c) &&
@@ -407,6 +440,9 @@ export function isChatTransfer(v: unknown): v is import('../storage/types').Chat
       isInt(r.seq) && isInt(r.lamport) && isInt(r.lastReadAt) &&
       (r.inviteTitle === undefined || isStr(r.inviteTitle, LIMITS.roomTitleChars)) &&
       (r.inviterName === undefined || isStr(r.inviterName, LIMITS.displayNameChars)) &&
+      (r.deviceSupport === undefined || (Array.isArray(r.deviceSupport) && r.deviceSupport.length <= LIMITS.summarySenders &&
+        r.deviceSupport.every(p => isObj(p) && hasOnlyKeys(p, ['peer', 'hello']) &&
+          isStr(p.peer, 256, 1) && isDeviceHello(p.hello)))) &&
       (r.inboxKeys === undefined || (Array.isArray(r.inboxKeys) && r.inboxKeys.every(k =>
         isObj(k) && isPub(k.pub) && isB64u(k.secret, 32) && isInt(k.created)))) &&
       (r.openedDirect === undefined || (Array.isArray(r.openedDirect) && r.openedDirect.every(o =>

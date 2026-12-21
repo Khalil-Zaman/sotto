@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { destinations, provider } from '../../app/mailConfig'
 import { safetyCode } from '../../crypto/identity'
+import { deviceCompatibility } from '../../messaging/compatibility'
 import { LIMITS } from '../../protocol/schema'
 import { useController, useSnapshot } from '../context'
 import { goBack, navigate } from '../router'
@@ -37,6 +38,8 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
   }
   const engine = controller.engine(roomId)
   const status = controller.mailboxStatus(roomId)
+  const connection = snap.status[roomId]
+  const compatibility = connection && deviceCompatibility(room, connection)
 
   return (
     <div className="h-app flex flex-col bg-slate-50 dark:bg-ink-900">
@@ -132,6 +135,24 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
               </Button>
             </div>
           </Section>
+
+          {compatibility && room.members.length > 1 && (
+            <Section title="Device compatibility">
+              <div className="space-y-2 py-3 text-sm text-slate-600 dark:text-slate-300">
+                {compatibility.compatible ? <p>Everyone in this chat has confirmed support for device identities.</p> : <>
+                  <p>This chat works on your primary device. Linked devices need compatible versions of Sotto from everyone.</p>
+                  {compatibility.missing.map(m => (
+                    <p key={m.pub} className="break-words">
+                      {m.online
+                        ? <>Ask <strong>{m.name}</strong> to update Sotto and reopen this chat to confirm support.</>
+                        : <>Waiting for <strong>{m.name}</strong> to open this chat and confirm support.</>}
+                    </p>
+                  ))}
+                  {compatibility.unknown > 0 && <p>Waiting for other devices to identify themselves.</p>}
+                </>}
+              </div>
+            </Section>
+          )}
 
           <Section title="Security">
             <div className="flex gap-3 py-3 text-sm text-slate-600 dark:text-slate-300">

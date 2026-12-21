@@ -8,6 +8,13 @@ quick collaboration. Chat, share snaps and play without exchanging phone numbers
 For a short-lived conversation, delete your local copy when you're done. Rooms don't expire automatically.
 Other members keep their copies, and anyone with the link can join and sync the available history.
 
+### Your identity and device
+
+Settings shows which device holds your identity key. Existing users keep their safety
+codes and room membership. Chat details shows which members have confirmed device
+compatibility. If someone hasn't confirmed yet, you can still chat as usual.
+Simultaneous use of one identity on multiple devices isn't available yet.
+
 ### Keep your chats when installing Sotto
 
 If your chats already appear in the installed app, continue there. Otherwise, **before opening

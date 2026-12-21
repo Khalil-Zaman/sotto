@@ -52,6 +52,8 @@ export interface RoomView extends ReturnType<typeof mediaView>, ReturnType<typeo
   /** title came from a 'room' event rather than being inferred */
   hasExplicitTitle: boolean
   members: MemberView[]
+  /** Includes authors whose profiles were pruned or have not arrived yet. */
+  knownSigners: Set<string>
   messages: MessageView[]
   gameLog: Map<string, MessageView[]>
   unread: number
@@ -226,7 +228,8 @@ export function buildRoomView(
     room.inviteTitle ||
     (otherNames.length ? otherNames.join(', ') : room.inviterName ? `Chat with ${room.inviterName}` : 'New room')
 
-  const view: RoomView = { id: room.id, title, hasExplicitTitle: Boolean(explicit), members, messages: timeline, gameLog, unread, ...games, ...media }
+  const view: RoomView = { id: room.id, title, hasExplicitTitle: Boolean(explicit), members,
+    knownSigners: new Set(events.map(e => e.from)), messages: timeline, gameLog, unread, ...games, ...media }
   const last = timeline.at(-1)
   if (last) view.last = last
   const snap = media.snaps.at(-1)

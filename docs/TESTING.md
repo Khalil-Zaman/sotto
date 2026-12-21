@@ -4,7 +4,7 @@ Three kinds of evidence, kept separate on purpose. Nothing here claims more than
 
 ## 1. Simulated (Vitest, Node, in-memory network)
 
-`npm test` runs 121 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
+`npm test` runs 126 tests in about 3 s. The `MemoryHub` stands in for relays and WebRTC. It can
 shuffle delivery order and block specific peer pairs.
 
 | Area | What's proven | File |
@@ -32,6 +32,7 @@ shuffle delivery order and block specific peer pairs.
 | Expiry | expired messages are removed, are not re-imported from a stale peer, and never reach a new peer | `messaging/engine.test.ts` |
 | Media | v1 compatibility, strict v2 validation, byte-limited batches, direct relay through an offline recipient’s peer and expiry | `messaging/media.test.ts` |
 | Mailbox | packet authentication, tamper rejection, size and URL bounds, duplicates and relay vs. peer evidence | `messaging/mailbox.test.ts` |
+| Device identities | primary key continuity, certificate scope, legacy fallback, downgrade, offline support and forged capability rejection | `messaging/devices.test.ts` |
 | Chat transfer | encryption, expiry, event verification, clocks and rollback | `app/transfer.test.ts` |
 | Storage | the same contract tests against MemoryStore and IndexedDB (fake-indexeddb) | `storage/store.test.ts` |
 
@@ -40,7 +41,7 @@ shuffle delivery order and block specific peer pairs.
 `npm run e2e` builds the production bundle and serves it next to a local Nostr relay
 (`tools/dev-relay.mjs`). STUN is off, so peers connect over host candidates on one machine. Each
 person is an isolated browser context with its own IndexedDB. Every test runs twice: at a 1280×800
-desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 42 tests.
+desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 44 tests.
 
 | Test | Covers |
 | --- | --- |
@@ -50,6 +51,7 @@ desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 42 
 | consent and retry | history before opt-in stays local, reconnect drains the queue, disabling persists across reload |
 | offline queue | message sent alone stays pending through a page reload, then flushes when a peer joins |
 | persistence | history survives reload; damaged invite links are refused with a clear message |
+| device identity upgrade | legacy profile, safety code, chat continuity, two members, signed device compatibility |
 | chat transfer | separate storage, same safety code and two members, pending delivery, reload and cancellation |
 | static build | CSP meta present and strict; manifest installable; service worker served |
 | cards | three isolated profiles join, deal and play all three games, then verify the hand survives reload |

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { localDevice } from '../../crypto/devices'
 import { safetyCode } from '../../crypto/identity'
 import { useController, useSnapshot } from '../context'
 import { formatBytes } from '../format'
@@ -20,7 +21,7 @@ export function SettingsScreen() {
   const [theme, setThemeState] = useState<Theme>(getTheme())
 
   useEffect(() => {
-    if (self) void safetyCode(self.identity.publicKey).then(setCode)
+    if (self) void safetyCode(localDevice(self).person).then(setCode)
   }, [self])
   if (!self) return null
   const storage = snap.storage
@@ -48,6 +49,15 @@ export function SettingsScreen() {
               </span>
               <ChevronRight size={20} className="text-slate-400" />
             </button>
+          </Section>
+
+          <Section title="This device">
+            <div className="space-y-1 py-3 text-sm text-slate-600 dark:text-slate-300">
+              {localDevice(self).role === 'primary' ? <>
+                <p className="font-semibold text-slate-900 dark:text-white">Primary device</p>
+                <p>This device holds your identity key. You can back up your identity or move your chats from here.</p>
+              </> : <p>Linked device · Manage your identity on your primary device.</p>}
+            </div>
           </Section>
 
           <Section title="Installed app">

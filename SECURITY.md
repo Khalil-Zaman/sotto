@@ -46,6 +46,18 @@ than a public issue. Include steps to reproduce and the commit you tested.
 - **The dev relay (`tools/dev-relay.mjs`) doesn't verify Nostr signatures.** It's for local testing
   only and must never face the internet.
 
+## Device identities
+
+Existing signing keys remain the primary identity keys. Safety codes continue to identify
+the person. A signed capability proves a key advertised support in a particular room and
+session. It cannot establish which software someone runs or whether an offline device
+has downgraded. Cached proofs contain peer IDs and timestamps and are included in local
+chat transfers. They convey no permission to act for another member.
+
+Only primary credentials can start a room in this release. The room-scoped certificate
+format is reserved for a later linking flow. It requires separate proof of possession
+and a revocation policy before use. It never changes who authored historical events.
+
 ## Moving chats to an empty installation
 
 The pairing code contains the receiver's public P-256 key. Its non-extractable private key

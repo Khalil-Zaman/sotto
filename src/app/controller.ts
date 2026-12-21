@@ -2,6 +2,7 @@
  * AppController: glue between storage, one RoomEngine per conversation and the
  * React UI. Exposes an immutable snapshot for useSyncExternalStore.
  */
+import { localDevice, ownerKey } from '../crypto/devices'
 import { receiverKey } from '../crypto/transfer'
 import { makeTransfer, readTransfer } from './transfer'
 import type { Mailbox } from './mailbox'
@@ -143,9 +144,13 @@ export class AppController {
         settings: { readReceipts: true },
         createdAt: Date.now(),
       }
-      await this.store.saveSelf(self)
       isNewUser = true
     }
+    if (self.personKey === undefined) {
+      self = { ...self, personKey: self.identity.publicKey }
+      await this.store.saveSelf(self)
+    }
+    ownerKey(self)
     this.self = self
     const storage: StorageInfo = { durable, persisted: null }
     this.publish({ phase: 'loading', isNewUser, storage })
@@ -214,7 +219,7 @@ export class AppController {
   private async openMailbox(id: string, engine: RoomEngine) {
     const { Mailbox } = await import('./mailbox')
     if (this.engines.get(id) !== engine || !engine.getRoom().mailbox || this.mailboxes.has(id)) return
-    this.mailboxes.set(id, new Mailbox(engine, this.self.identity.publicKey, () => this.publish()))
+    this.mailboxes.set(id, new Mailbox(engine, localDevice(this.self).device, () => this.publish()))
   }
 
   mailboxStatus(id: string) {
@@ -248,7 +253,7 @@ export class AppController {
     const engine = this.engines.get(roomId)
     if (!engine) return
     const online = new Set(engine.status().online.map((p) => p.pub))
-    const view = buildRoomView(engine.getRoom(), await engine.events(), this.self.identity.publicKey, online, this.views.get(roomId))
+    const view = buildRoomView(engine.getRoom(), await engine.events(), engine.localDevice.person, online, this.views.get(roomId))
     if (!this.engines.has(roomId)) return
     this.views.set(roomId, view)
     this.publish()
@@ -339,6 +344,7 @@ export class AppController {
   }
 
   async pauseForMove(code: string) {
+    ownerKey(this.self)
     try { await receiverKey(code) }
     catch { throw Error('Paste the complete pairing code from your empty app.') }
     const db = this.transferStore('ready')
@@ -390,7 +396,7 @@ export class AppController {
 
   exportIdentity(): string {
     return JSON.stringify(
-      { app: 'sotto', kind: 'identity-backup', v: 1, secretKey: this.self.identity.secretKey, profile: this.self.profile },
+      { app: 'sotto', kind: 'identity-backup', v: 1, secretKey: ownerKey(this.self).secretKey, profile: this.self.profile },
       null,
       2
     )
@@ -406,7 +412,7 @@ export class AppController {
     const parsed = JSON.parse(backup) as { app?: string; secretKey?: string; profile?: Profile }
     if (parsed.app !== 'sotto' || typeof parsed.secretKey !== 'string') throw new Error('Not a Sotto backup.')
     const identity = identityFromSecret(parsed.secretKey)
-    this.self = { ...this.self, identity, profile: parsed.profile ?? this.self.profile }
+    this.self = { ...this.self, identity, personKey: identity.publicKey, profile: parsed.profile ?? this.self.profile }
     await this.store.saveSelf(this.self)
     this.publish({ isNewUser: false })
   }

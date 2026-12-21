@@ -16,6 +16,7 @@ import {
   decryptDirect, decryptLegacy, encryptDirect, INBOX_KEEP_MS, INBOX_ROTATE_MS, legacyInboxKey, newInboxKey, type InboxKey,
 } from '../crypto/direct'
 import { fromB64u, fromUtf8, toB64u, utf8 } from '../crypto/encoding'
+import { deviceHello, verifyDeviceHello, localDevice, type DeviceIdentity } from '../crypto/devices'
 import type { Identity } from '../crypto/identity'
 import { deriveRoomKeys, type RoomKeys } from '../crypto/room'
 import { openEvent, sealEvent, signHello, verifyHello } from '../crypto/seal'
@@ -27,6 +28,7 @@ import {
   versionFor,
   type BodyByType,
   type EventType,
+  type DeviceHello,
   type Frame,
   type InnerEvent,
   type SealedEvent,
@@ -57,6 +59,9 @@ export interface PresencePeer {
 }
 
 export interface EngineStatus {
+  /** Signed device-identity capability. Absence is never treated as support. */
+  deviceSupport: ReadonlySet<string>
+  unidentifiedPeers: number
   /** transport joined (relays reachable or at least attempted) */
   joined: boolean
   /** transport-level peers connected (verified or not) */
@@ -94,7 +99,8 @@ export class RoomEngine {
   private nextReconnectAt = 0
   private lastJoinAt = 0
 
-  /** transport peer id -> verified public key */
+  private ownHello?: DeviceHello
+  private capablePeers = new Set<string>()
   private v2Peers = new Set<string>()
   private peerPub = new Map<string, string>()
   /** transport peer id -> ids that peer is known to hold */
@@ -128,6 +134,9 @@ export class RoomEngine {
     const keys = await deriveRoomKeys(room.secret)
     if (keys.roomId !== room.id) throw new Error('room id does not match its secret')
     const engine = new RoomEngine(deps, room, keys)
+    // Never leak a linked signer into a room as an independent legacy member.
+    // Linked traffic stays disabled until admission and revocation ship together.
+    if (engine.localDevice.role !== 'primary') throw Error('Linked devices cannot join rooms yet.')
     await engine.loadLocalState()
     return engine
   }
@@ -137,6 +146,10 @@ export class RoomEngine {
   private now() {
     return (this.deps.now ?? Date.now)()
   }
+  get localDevice(): DeviceIdentity {
+    return localDevice(this.deps.getSelf())
+  }
+
   private get identity(): Identity {
     return this.deps.getSelf().identity
   }
@@ -206,6 +219,8 @@ export class RoomEngine {
     const t = this.transport
     this.transport = null
     this.v2Peers.clear()
+    this.ownHello = undefined
+    this.capablePeers.clear()
     this.peerPub.clear()
     this.peerHas.clear()
     this.typingUntil.clear()
@@ -252,7 +267,7 @@ export class RoomEngine {
   }
 
   status(): EngineStatus {
-    const self = this.identity.publicKey
+    const self = this.localDevice.person
     const byPub = new Map<string, string[]>()
     for (const [peer, pub] of this.peerPub) {
       if (pub === self) continue
@@ -261,7 +276,14 @@ export class RoomEngine {
       else byPub.set(pub, [peer])
     }
     const now = this.now()
+    // A connected legacy session overrides cached evidence for that person.
+    const deviceSupport = new Set((this.room.deviceSupport ?? []).map(p => p.hello.from))
+    for (const [peer, pub] of this.peerPub) {
+      if (!this.capablePeers.has(peer)) deviceSupport.delete(pub)
+    }
     const status: EngineStatus = {
+      deviceSupport,
+      unidentifiedPeers: this.transport?.peers().filter(p => !this.peerPub.has(p)).length ?? 0,
       joined: this.transport !== null,
       peerCount: this.transport?.peers().length ?? 0,
       online: [...byPub].map(([pub, peerIds]) => ({
@@ -364,7 +386,9 @@ export class RoomEngine {
       }
       if (e.from === self && !e.acked && !e.gone) pending++
     }
-    await this.updateRoom({ seq, lamport })
+    const deviceSupport = this.room.deviceSupport?.filter(({ peer, hello }) =>
+      verifyDeviceHello(this.roomId, peer, hello))
+    await this.updateRoom({ seq, lamport, deviceSupport })
     // anything received earlier but never receipted (e.g. app closed mid-debounce)
     for (const e of events) {
       if (e.from !== self && e.type === 'chat' && !e.gone && !this.receiptedDelivered.has(e.id)) {
@@ -690,6 +714,7 @@ export class RoomEngine {
 
   private onPeerLeave(peer: string) {
     const pub = this.peerPub.get(peer)
+    this.capablePeers.delete(peer)
     this.v2Peers.delete(peer)
     this.peerPub.delete(peer)
     this.peerHas.delete(peer)
@@ -704,8 +729,33 @@ export class RoomEngine {
 
   private async sendSummaryTo(peer: string) {
     this.sendTo(peer, { t: 'caps', v: 2 })
+    // Keep the original hello and v2 negotiation intact for older clients.
+    if (this.transport) {
+      const now = this.now()
+      if (!this.ownHello || Math.abs(this.ownHello.ts - now) > 3600_000)
+        this.ownHello = deviceHello(this.identity, this.roomId, this.transport.selfId, now)
+      this.sendTo(peer, this.ownHello)
+    }
     const events = await this.events()
     this.sendTo(peer, { t: 'sum', s: buildSummary(events) })
+  }
+
+  private async acceptDeviceHello(frame: DeviceHello, peer: string) {
+    const transport = this.transport
+    if (this.capablePeers.has(peer) && this.peerPub.get(peer) === frame.from) return
+    if (!transport?.peers().includes(peer) || Math.abs(this.now() - frame.ts) > 24 * 3600_000 ||
+        !verifyDeviceHello(this.roomId, peer, frame)) return this.reject('bad-device-hello')
+    const known = this.peerPub.get(peer)
+    if (known && known !== frame.from) return this.reject('conflicting-hello')
+    this.peerPub.set(peer, frame.from)
+    this.capablePeers.add(peer)
+    await this.locked(async () => {
+      if (this.transport !== transport || !this.capablePeers.has(peer)) return
+      const proofs = (this.room.deviceSupport ?? []).filter(p => p.hello.from !== frame.from)
+      proofs.push({ peer, hello: frame })
+      await this.updateRoom({ deviceSupport: proofs.slice(-LIMITS.summarySenders) })
+    })
+    this.emit()
   }
 
   private reject(reason: string) {
@@ -716,13 +766,25 @@ export class RoomEngine {
     const frame = parseFrame(raw)
     if (!frame) return this.reject('bad-frame')
     switch (frame.t) {
+      case 'device':
+        return this.acceptDeviceHello(frame, fromPeer)
       case 'caps':
         this.v2Peers.add(fromPeer)
         return
       case 'hello': {
         if (Math.abs(this.now() - frame.ts) > 24 * 3600_000) return this.reject('stale-hello')
         if (!verifyHello(frame.from, this.roomId, fromPeer, frame.ts, frame.sig)) return this.reject('bad-hello')
+        const known = this.peerPub.get(fromPeer)
+        if (known && known !== frame.from) return this.reject('conflicting-hello')
         this.peerPub.set(fromPeer, frame.from)
+        // A returning client may have downgraded. Require a fresh signed
+        // capability before retaining its previous support after disconnect.
+        if (!this.capablePeers.has(fromPeer) && this.room.deviceSupport?.some(p => p.hello.from === frame.from)) {
+          await this.locked(async () => {
+            if (this.capablePeers.has(fromPeer)) return
+            await this.updateRoom({ deviceSupport: this.room.deviceSupport?.filter(p => p.hello.from !== frame.from) })
+          })
+        }
         this.emit()
         return
       }

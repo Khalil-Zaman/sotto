@@ -22,7 +22,7 @@ protocol can be tested deterministically in Node with in-memory fakes.
 
 ## Keys
 
-Each **device** has one Ed25519 keypair (via `@noble/curves`, so it behaves the same on every browser).
+Each **device** has one local Ed25519 signing keypair (via `@noble/curves`, so it behaves the same on every browser).
 The public key is the sender ID. The secret key never leaves the device except through an explicit
 identity backup or encrypted chat transfer.
 
@@ -41,6 +41,34 @@ The signalling password and the message key are independent: knowing one doesn't
 `https://host/path/#join=<secret>&n=<inviter name>&t=<title>`. The fragment is never sent in HTTP
 requests or Referer headers. The app reads it once, stores the room, then `history.replaceState`s it
 away. `n` and `t` are display hints only, shown until real data syncs.
+
+## People and devices (protocol v3)
+
+A profile's `personKey` identifies the person and determines the safety code. The local
+`identity` key signs events and owns the sequence counters. On first boot of an older
+profile, Sotto copies the existing public key into `personKey`. Both roles use the same
+key on a primary device. This preserves old signatures, invite secrets and member IDs.
+Only a primary may export or move that identity. Restoring an identity resets both roles.
+
+The optional signed `device` frame accompanies ordinary summaries. It uses the label
+`sotto/v3/device-hello` plus a newline and canonical JSON of room ID, transport peer ID
+and timestamp (keys `room`, `peer`, `ts`). The receiver checks the signature, room,
+live session and 24-hour clock window, rejecting conflicting hello identities. The last
+proof per signer is cached in the room, bounded to 256 entries and verified on load.
+The cache records past support, never online presence. A connected session without its
+own proof blocks compatibility, even if an older proof exists. An ordinary hello alone
+invalidates prior evidence for a returning signer. Summaries repeat the proof to tolerate loss.
+
+Chat details checks known signers (including pruned history), profiles and active peers.
+Members without proofs remain unconfirmed. This check only indicates support for the
+identity handshake. It cannot authorise linked traffic. Clients still send the original
+hello and v2 capabilities, and no v3 message envelope is valid.
+
+A room-specific device certificate signs the label `sotto/v3/device-certificate` plus
+a newline and canonical JSON of `room`, `person` and `device` with the person key.
+The verifier requires the expected room and an independently authenticated device signer.
+The certificate code is preparatory. No certificates travel over the wire yet. Room startup
+rejects linked credentials until admission, revocation and per-person behaviour are available.
 
 ## Message envelope (protocol v1 and v2)
 
@@ -160,6 +188,7 @@ All frames are JSON over a single Trystero action, validated by `parseFrame` bef
 
 | Frame | Purpose |
 | --- | --- |
+| `device {v:3, from, ts, sig}` | Signed device identity handshake for this room and transport session. |
 | `caps {v:2}` | This peer can receive v2 events. |
 | `hello {from, ts, sig}` | Proves which identity is behind a transport peer id. Signed over room ID and the sender's own transport id, so it can't be replayed on another connection. |
 | `sum {s}` | "Here's what I hold." Per sender: contiguous high-water mark `c` plus extra seqs `x` above it. |

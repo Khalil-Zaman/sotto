@@ -1,6 +1,6 @@
 import type { Identity } from '../crypto/identity'
 import type { InboxKey } from '../crypto/direct'
-import type { EventType, InnerEvent, SealedEvent } from '../protocol/schema'
+import type { DeviceHello, EventType, InnerEvent, SealedEvent } from '../protocol/schema'
 
 export interface Profile {
   name: string
@@ -14,6 +14,9 @@ export interface Settings {
 }
 
 export interface SelfRecord {
+  /** Stable public person ID. Missing in legacy profiles, where identity owns both roles. */
+  personKey?: string
+  /** Local signing key. On the original installation it also owns the person identity. */
   identity: Identity
   profile: Profile
   settings: Settings
@@ -27,6 +30,8 @@ export interface Deletion {
 }
 
 export interface RoomRecord {
+  /** Last signed device capability per person, including offline members. */
+  deviceSupport?: { peer: string; hello: DeviceHello }[]
   mailbox?: { provider: string; after: number }
   deletions?: Deletion[]
   id: string

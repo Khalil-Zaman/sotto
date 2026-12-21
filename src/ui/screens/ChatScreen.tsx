@@ -71,7 +71,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
 
   const others = room.members.filter((m) => !m.isSelf)
   const { rounds, byMessage } = room
-  const self = snap.self!.identity.publicKey
+  const self = engine.localDevice.person
   const turns = [...rounds.values()].filter(r => myTurn(r, self)).length
   const fresh = room.snaps.filter(s => !challenge(s.mode) && s.from !== self && !s.opened.includes(self)).length
   const latest = room.snaps.at(-1)
