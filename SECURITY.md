@@ -36,7 +36,8 @@ than a public issue. Include steps to reproduce and the commit you tested.
 - **Disappearing messages are best effort.** Expiry is enforced by honest clients only. A modified
   client, a screenshot or a backup can keep anything.
 - **Same identity on two devices.** Unsupported. Restoring a backup on a second device while the
-  first is still active causes sequence conflicts, and the later conflicting events are rejected.
+  first is still active pauses the first once it reads the newer copy's signed claim from a relay. Until
+  then, or without offline delivery, sequence numbers clash and the later conflicting events are rejected.
   With the first device retired, a restored identity waits for another member before sending, learns
   the sequence numbers it already used, then continues from there. If that member never received its
   latest events, those numbers can still collide. Peers' claims are unsigned and capped at a skip of
@@ -170,3 +171,11 @@ your rooms can already recognise your key, and the shared address links them too
 
 The forwarder accepts requests only from the app's origin and only for fixed push hosts. The origin
 check stops other websites, not scripts. It has no credentials to steal.
+
+## iPhone Home Screen icon
+
+On iPhone, the Home Screen icon's address contains the identity key and chat keys, because iOS offers no
+other way to pass them to the app. They come after the `#`, so they are never sent to the host. They stay in
+the icon and, briefly, in the page's manifest link. Anyone who can read the phone's Home Screen data (for
+example from an unencrypted backup) could act as that person and read their chats. This is comparable to
+the browser's own storage, which holds the same keys. It has not had an independent security review.

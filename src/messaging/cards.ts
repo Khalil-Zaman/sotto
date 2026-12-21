@@ -4,18 +4,27 @@ import { utf8 } from '../crypto/encoding'
 import type { MessageView } from './view'
 
 export const cardGames = {
+  rummy: {
+    name: 'Rummy',
+    min: 2,
+    hint: 'Collect sets and runs, then go out',
+    rules: 'Two players get 10 cards, three or four get 7, five get 6. On your turn, draw from the deck or take the top discard. Then, if you like, lay down sets (three or four of a rank) and runs (three or more in a row in one suit), or add cards to anything on the table. Discard to end your turn. An ace is low or high, but runs don’t wrap around. You can’t discard the card you just took from the discards, unless it’s your last. First to empty their hand wins. If the deck runs out a third time, the fewest points left wins: face cards 10, aces 1, the rest their number.',
+  },
   palace: {
     name: 'Palace',
+    min: 3,
     hint: 'Empty your hand, then your table',
     rules: 'Play one or more equal cards at least as high as the top card. A 2 resets the pile. A 10 or four equal ranks on top burn it and give you another turn. Draw back to three. Once your hand is empty, use your face-up cards, then flip blind. A failed flip or no legal play means taking the pile. With two players left, every third pickup burns the pile instead. Avoid finishing last.',
   },
   presidents: {
     name: 'Presidents',
+    min: 3,
     hint: 'Beat the set or pass',
     rules: 'Lead with a single or a set of equal ranks. Beat it with exactly as many cards of a higher rank, from 3 low to 2 high. Passing sits you out until the pile clears. The last player to beat the pile leads again, or the next player if they went out. First out is President. Each deal stands alone.',
   },
   eights: {
     name: 'Crazy Eights',
+    min: 3,
     hint: 'Match a suit or change it with an 8',
     rules: 'Match the top rank or the active suit. Play an 8 at any time to name a new suit. If stuck, draw one and end your turn. The pile recycles when needed. First out wins. If nobody can draw or play, the smallest hand wins. Ties share the win.',
   },
@@ -63,6 +72,12 @@ export interface Table {
   last: string
   seed: string
   shuffles: number
+  /** Rummy: cards laid down, in order */
+  melds?: number[][]
+  /** Rummy: the card drawn this turn, undefined until then */
+  drawn?: number
+  /** Rummy: it came from the discards */
+  taken?: boolean
 }
 
 export interface CardRound {
@@ -95,7 +110,7 @@ function shuffle(cards: number[], seed: string) {
 }
 
 export function deal(kind: CardKind, players: number, seed: string): Table {
-  if (!Number.isInteger(players) || players < 3 || players > 5) throw new Error('Expected 3–5 players')
+  if (!Number.isInteger(players) || players < cardGames[kind].min || players > 5) throw new Error('Unexpected number of players')
   const stock = Array.from({ length: 52 }, (_, i) => i)
   shuffle(stock, seed)
   const seats: Seat[] = Array.from({ length: players }, () => ({ hand: [], up: [], down: [] }))
@@ -103,7 +118,12 @@ export function deal(kind: CardKind, players: number, seed: string): Table {
     kind, seats, stock, pile: [], current: 0, suit: 0, size: 0, leader: 0,
     passed: [], out: [], winners: [], pickups: 0, last: 'Cards dealt', seed, shuffles: 0,
   }
-  if (kind === 'presidents') {
+  if (kind === 'rummy') {
+    for (const s of seats) s.hand = stock.splice(0, players === 2 ? 10 : players === 5 ? 6 : 7)
+    t.pile = stock.splice(0, 1)
+    t.melds = []
+    t.current = 1 // the player after the dealer
+  } else if (kind === 'presidents') {
     for (let i = 0; stock.length; i++) seats[i % players]!.hand.push(stock.pop()!)
     t.current = seats.findIndex(s => s.hand.includes(0))
   } else if (kind === 'palace') {
@@ -124,11 +144,19 @@ export function deal(kind: CardKind, players: number, seed: string): Table {
 export type Play =
   | { action: 'play'; cards: number[]; suit?: number }
   | { action: 'flip'; slot: number }
+  | { action: 'pickup'; card: number }
+  | { action: 'meld'; cards: number[] }
+  | { action: 'add'; card: number; to: number[] }
+  | { action: 'discard'; card: number }
   | { action: 'take' } | { action: 'pass' } | { action: 'draw' }
 
 export function playText(p: Play) {
   switch (p.action) {
     case 'take': return '🎲 Took the pile'
+    case 'pickup': return '🎲 Took ' + face(p.card)
+    case 'meld': return '🎲 Laid down ' + p.cards.map(face).join(' ')
+    case 'add': return '🎲 Added ' + face(p.card) + ' to ' + p.to.map(face).join(' ')
+    case 'discard': return '🎲 Discarded ' + face(p.card)
     case 'pass': return '🎲 Passed'
     case 'draw': return '🎲 Drew a card'
     case 'flip': return '🎲 Flipped card ' + (p.slot + 1)
@@ -145,9 +173,99 @@ function beatsPile(t: Table, c: number) {
   return value === '2' || value === '10' || ranks[rank(top)] === '2' || rank(c) >= rank(top)
 }
 
+// ---------------------------------------------------------------- Rummy
+
+/** 2 to 10, J 11, Q 12, K 13. Aces are 1 here and may also stand for 14. */
+const pip = (c: number) => rank(c) === 12 ? 2 : rank(c) === 11 ? 1 : rank(c) + 3
+export const points = (cards: number[]) => cards.reduce((sum, c) => sum + Math.min(10, pip(c)), 0)
+
+/** The cards as a set or run in table order, or undefined if they are neither. */
+export function meldOf(cards: number[]): number[] | undefined {
+  if (cards.length < 3) return
+  if (cards.every(c => rank(c) === rank(cards[0]!))) return [...cards].sort((a, b) => a - b)
+  if (cards.some(c => c % 4 !== cards[0]! % 4)) return
+  for (const ace of [1, 14]) {
+    const value = (c: number) => pip(c) === 1 ? ace : pip(c)
+    const run = [...cards].sort((a, b) => value(a) - value(b))
+    if (run.every((c, i) => value(c) === value(run[0]!) + i)) return run
+  }
+}
+
+function rummyOptions(t: Table): Play[] {
+  const { hand } = t.seats[t.current]!
+  if (t.drawn === undefined) {
+    const top = t.pile.at(-1)
+    return [{ action: 'draw' }, ...(top === undefined ? [] : [{ action: 'pickup' as const, card: top }])]
+  }
+  const plays: Play[] = []
+  const cards = [...hand].sort((a, b) => a - b)
+  for (const c of cards) {
+    // Sets: this card with later ones of its rank.
+    const same = cards.filter(x => rank(x) === rank(c) && x > c)
+    for (let mask = 0; mask < 1 << same.length; mask++) {
+      const set = [c, ...same.filter((_, i) => mask & (1 << i))]
+      if (set.length >= 3) plays.push({ action: 'meld', cards: set })
+    }
+    // Runs starting here, one longer at a time.
+    const run = [c]
+    for (let v = pip(c) + 1; v <= 14; v++) {
+      const next = cards.find(x => x % 4 === c % 4 && !run.includes(x) && pip(x) === (v === 14 ? 1 : v))
+      if (next === undefined) break
+      run.push(next)
+      if (run.length >= 3) plays.push({ action: 'meld', cards: [...run] })
+    }
+    for (const to of t.melds!) if (meldOf([...to, c])) plays.push({ action: 'add', card: c, to })
+    if (!t.taken || c !== t.drawn || cards.length === 1) plays.push({ action: 'discard', card: c })
+  }
+  return plays
+}
+
+/** Fewest points first. More than one winner only when the deck ran out on a tie. */
+function finishRummy(t: Table) {
+  const left = t.seats.map(s => points(s.hand))
+  t.out = t.seats.map((_, i) => i).sort((a, b) => left[a]! - left[b]! || a - b)
+  t.winners = t.out.filter(i => left[i] === left[t.out[0]!])
+}
+
+function playRummy(t: Table, p: Play, legacyMoveId?: string) {
+  const { hand } = t.seats[t.current]!
+  const drop = (c: number) => hand.splice(hand.indexOf(c), 1)
+  if (p.action === 'draw') {
+    if (!t.stock.length) {
+      if (t.shuffles === 2 || t.pile.length < 2) {
+        t.last = 'The deck ran out · Fewest points wins'
+        return finishRummy(t)
+      }
+      t.stock = t.pile.splice(0, t.pile.length - 1)
+      t.shuffles++
+      shuffle(t.stock, legacyMoveId ?? (t.seed + ':' + t.shuffles))
+    }
+    t.drawn = t.stock.pop()!
+    hand.push(t.drawn)
+  } else if (p.action === 'pickup') {
+    t.drawn = t.pile.pop()!
+    t.taken = true
+    hand.push(t.drawn)
+  } else if (p.action === 'meld') {
+    p.cards.forEach(drop)
+    t.melds!.push(p.cards)
+  } else if (p.action === 'add') {
+    drop(p.card)
+    t.melds![t.melds!.indexOf(p.to)] = meldOf([...p.to, p.card])!
+  } else if (p.action === 'discard') {
+    drop(p.card)
+    t.pile.push(p.card)
+    delete t.drawn
+    delete t.taken
+    if (hand.length) advance(t)
+  }
+  if (!hand.length) finishRummy(t)
+}
+
 // Generate every legal action. Replay uses exactly the same options as the UI.
 export function options(t: Table): Play[] {
   if (t.winners.length) return []
+  if (t.kind === 'rummy') return rummyOptions(t)
   const seat = t.seats[t.current]!
   const cards = source(seat)
   if (cards === seat.down) return cards.map((_, slot) => ({ action: 'flip', slot }))
@@ -213,6 +331,10 @@ export function applyPlay(t: Table, text: string, legacyMoveId?: string): boolea
   if (!p) return false
   const seat = t.seats[t.current]!
   t.last = text.slice(3)
+  if (t.kind === 'rummy') {
+    playRummy(t, p, legacyMoveId)
+    return true
+  }
   if (p.action === 'pass') {
     t.passed.push(t.current)
     if (t.kind === 'presidents') resolveTrick(t)
@@ -237,6 +359,7 @@ export function applyPlay(t: Table, text: string, legacyMoveId?: string): boolea
     return true
   }
   const zone = source(seat)
+  if (p.action !== 'play' && p.action !== 'flip') return false
   const played = p.action === 'play' ? p.cards : [seat.down[p.slot]!]
   for (const c of played) zone.splice(zone.indexOf(c), 1)
   const c = played[0]!
@@ -327,7 +450,7 @@ export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' |
       if (m.from !== r.players[0] || m.text.length > 400) continue
       const [, seats, seed] = m.text.split(/ · (?:Seats|Seed) /)
       const ids = seats?.split(' ')
-      if (!ids || ids.length < 2 || ids.length > 4 || m.replyTo.id !== ids.at(-1)) continue
+      if (!ids || ids.length < cardGames[r.kind].min - 1 || ids.length > 4 || m.replyTo.id !== ids.at(-1)) continue
       const legacy = seed === undefined && legacyDealText(ids) === m.text
       const shares: string[] = []
       if (!legacy) {

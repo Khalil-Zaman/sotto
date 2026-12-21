@@ -275,10 +275,10 @@ The room projection reuses its previous game index while the ordered IDs of all 
 are unchanged. IDs cover the signed content, including the reply target. Late arrivals, pruning
 and reordered branches trigger a fresh replay. No board state is trusted from another device.
 
-### Three to five player card tables
+### Card tables
 
 `messaging/cards.ts` uses the same signed chat and reply fields. Join messages reply directly to
-the invitation. The host's deal names two to four distinct join message IDs from this invitation
+the invitation. The host's deal names one (Rummy only) to four distinct join message IDs from this invitation
 and replies to the last. This freezes seats despite out-of-order joins. Missing joins delay replay
 until they arrive.
 
@@ -398,3 +398,30 @@ A connected recipient gets four seconds to confirm receipt first. A 404 or 410 f
 
 The service worker (`src/pwa/sw.ts`) reads the room secret from IndexedDB, opens and verifies the event
 and shows it. It never writes to the database. The message itself still arrives through the mailbox.
+
+## iPhone Home Screen handover
+
+iOS gives a Home Screen app its own empty storage. The only thing that reaches it is the `start_url`
+in the manifest, so `pwa/install.ts` adds a `data:` manifest whose address ends in `#move=<handover>`:
+the identity seed, profile, and each room's secret and last known sequence number. iOS keeps the first
+manifest it sees in a page and ignores later changes (checked on the iOS 27.1 simulator). For that reason:
+
+- `index.html` ships without a manifest and one is added at runtime on every platform.
+- On iPhone it waits until there is a chat. When the list of chats changes, the next screen change reloads the page.
+- A later rename, and any later messages, are recovered from the room itself.
+
+An installed app with no chats takes the handover on launch. Its rooms start as `recovering`, so nothing
+is sent until a relay has been read in full or a member has synced. Own events are accepted from relays
+only in that state. The newest own profile event wins over the handed-over name. Later launches ignore
+the address, and so does everything except an installed iPhone app: Android opens links inside installed
+apps, where one could plant an identity.
+
+Two active copies would reuse sequence numbers. The app publishes a signed claim (random ID and time)
+in the encrypted mailbox. A copy that sees a newer claim for its own identity stops sending and shows
+where Sotto moved. **Use it here instead** makes a newer claim. Copies that could have been replaced
+wait up to four seconds for the first relay check before sending. Limits: if relays are unreachable for
+that long, or a room has offline delivery off, both copies can send and members reject the clashing
+message. The same can happen if the last thing sent from the browser expired before the app first opened.
+Relays keep packets for a week, so after a longer break the numbering skips ahead by 100,000 instead of
+guessing, and a copy that wasn't opened while a claim was on the relays won't know to pause. Chats joined
+later by an app that took over also read the relays first, since the other copy may have been in them.

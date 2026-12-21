@@ -1,21 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { generateIdentity, type Identity } from '../crypto/identity'
-import { applyPlay, cardInvite, cardKinds, count, deal, dealText, joinText, options, playText, replayCards, seedShare } from './cards'
+import { applyPlay, cardInvite, cardKinds, count, deal, dealText, joinText, meldOf, options, playText, points, replayCards, seedShare } from './cards'
 
 const people = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map(n => [n, generateIdentity()])) as Record<string, Identity>
 const pub = (n: string) => people[n]!.publicKey
 const share = (n: string, round: string) => seedShare(people[n]!, round)
 
+/** Small seeded generator, so a failing game can be replayed. */
+const random = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+
 describe.each(cardKinds)('%s', kind => {
   it.each([3, 4, 5])('plays complete deals with %i seats', n => {
     for (let seed = 0; seed < 5; seed++) {
       const t = deal(kind, n, String(seed))
+      const next = random(seed)
       expect(t.seats.reduce((total, s) => total + count(s), 0) + t.stock.length + t.pile.length).toBe(52)
       for (let i = 0; i < 1200 && !t.winners.length; i++) {
         const actions = options(t)
-        const choice = actions[(seed * 7 + i * 31) % actions.length]!
+        const choice = actions[kind === 'rummy' ? Math.floor(next() * actions.length) : (seed * 7 + i * 31) % actions.length]!
         expect(applyPlay(t, playText(choice))).toBe(true)
-        const cards = [...t.seats.flatMap(s => [...s.hand, ...s.up, ...s.down]), ...t.stock, ...t.pile]
+        const cards = [...t.seats.flatMap(s => [...s.hand, ...s.up, ...s.down]), ...t.stock, ...t.pile, ...(t.melds ?? []).flat()]
         expect(new Set(cards).size).toBe(cards.length)
       }
       expect(t.winners.length).toBeGreaterThan(0)
@@ -29,7 +38,8 @@ describe.each(cardKinds)('%s', kind => {
     const get = () => replayCards(log).rounds.get('0')!
     add('a', joinText(share('a', '0')), '0')
     add('b', joinText(share('b', '0')), '0')
-    add('a', dealText(['2'], share('a', '0')), '2')
+    if (kind !== 'rummy') add('a', dealText(['2'], share('a', '0')), '2')
+    else add('a', dealText(['2'], share('b', '0')), '2')
     add('c', joinText(share('c', '0')), '0')
     add('c', dealText(['2', '4'], share('c', '0')), '4')
     expect(get().table).toBeUndefined()
@@ -179,5 +189,79 @@ describe.each(cardKinds)('pre-upgrade %s', kind => {
     for (const deal of [current, start]) {
       expect(replayCards([invite, join('b'), signed, deal]).rounds.get(invite.id)?.table).toBeUndefined()
     }
+  })
+})
+
+describe('rummy', () => {
+  // Suits run ♣♦♥♠ within each rank, from 3 up to K, A, 2.
+  const card = (name: string) => ['3','4','5','6','7','8','9','10','J','Q','K','A','2'].indexOf(name.slice(0, -1)) * 4 + '♣♦♥♠'.indexOf(name.at(-1)!)
+  const cards = (names: string) => names.split(' ').map(card)
+  const table = (hands: string[], discard = '9♦') => {
+    const t = deal('rummy', hands.length, 'fixed')
+    hands.forEach((h, i) => { t.seats[i]!.hand = cards(h) })
+    t.pile = cards(discard)
+    t.current = 0
+    return t
+  }
+
+  it('deals to two players, with every card accounted for in any game', () => {
+    for (let seed = 0; seed < 40; seed++) {
+      const n = 2 + seed % 4
+      const t = deal('rummy', n, String(seed))
+      const next = random(seed)
+      expect(t.seats.map(s => s.hand.length)).toEqual(Array(n).fill(n === 2 ? 10 : n === 5 ? 6 : 7))
+      for (let i = 0; i < 1500 && !t.winners.length; i++) {
+        const plays = options(t)
+        expect(new Set(plays.map(playText)).size).toBe(plays.length)
+        expect(applyPlay(t, playText(plays[Math.floor(next() * plays.length)]!))).toBe(true)
+        const all = [...t.seats.flatMap(s => s.hand), ...t.stock, ...t.pile, ...t.melds!.flat()]
+        expect(all.length).toBe(52)
+        expect(new Set(all).size).toBe(52)
+        for (const m of t.melds!) expect(meldOf(m)).toEqual(m)
+      }
+      expect(t.winners.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('knows sets and runs, with aces low or high but never both', () => {
+    for (const ok of ['7♣ 7♦ 7♥', '7♣ 7♦ 7♥ 7♠', 'A♣ 2♣ 3♣', 'Q♥ K♥ A♥', '2♠ 3♠ 4♠ 5♠', '10♦ J♦ Q♦']) expect(meldOf(cards(ok).reverse())?.length).toBe(ok.split(' ').length)
+    for (const bad of ['7♣ 7♦', 'K♣ A♣ 2♣', '3♣ 4♣ 5♦', '3♣ 4♣ 6♣', '7♣ 7♦ 8♦']) expect(meldOf(cards(bad))).toBeUndefined()
+    expect(points(cards('A♣ 2♦ 10♥ J♠ Q♠ K♠'))).toBe(43)
+  })
+
+  it('makes you draw first, lay down, add, then discard to pass the turn', () => {
+    const t = table(['5♣ 6♣ 7♣ K♦ 2♥', '8♣ 3♦ 4♦'])
+    for (const early of ['🎲 Discarded K♦', '🎲 Laid down 5♣ 6♣ 7♣']) expect(applyPlay(t, early)).toBe(false)
+    expect(applyPlay(t, '🎲 Took 9♦')).toBe(true)
+    expect(applyPlay(t, '🎲 Drew a card')).toBe(false)
+    expect(applyPlay(t, '🎲 Discarded 9♦')).toBe(false)
+    expect(applyPlay(t, '🎲 Laid down 5♣ 6♣ K♦')).toBe(false)
+    expect(applyPlay(t, '🎲 Laid down 5♣ 6♣ 7♣')).toBe(true)
+    expect(t.current).toBe(0)
+    expect(applyPlay(t, '🎲 Discarded K♦')).toBe(true)
+    expect(t.current).toBe(1)
+    t.stock.push(card('4♣'))
+    t.seats[1]!.hand = cards('8♣ 3♦')
+    expect(applyPlay(t, '🎲 Drew a card')).toBe(true)
+    expect(applyPlay(t, '🎲 Added 3♦ to 5♣ 6♣ 7♣')).toBe(false)
+    expect(applyPlay(t, '🎲 Added 8♣ to 5♣ 6♣ 7♣')).toBe(true)
+    expect(applyPlay(t, '🎲 Added 4♣ to 5♣ 6♣ 7♣ 8♣')).toBe(true)
+    expect(t.melds).toEqual([cards('4♣ 5♣ 6♣ 7♣ 8♣')])
+    expect(applyPlay(t, '🎲 Discarded 3♦')).toBe(true)
+    expect(t.winners).toEqual([1])
+    expect(t.out).toEqual([1, 0])
+    expect(options(t)).toEqual([])
+  })
+
+  it('wins by laying down everything, and ends on points when the deck keeps running out', () => {
+    const out = table(['5♣ 6♣', '8♠ 3♦'], '7♣')
+    applyPlay(out, '🎲 Took 7♣')
+    expect(applyPlay(out, '🎲 Laid down 5♣ 6♣ 7♣')).toBe(true)
+    expect(out.winners).toEqual([0])
+    const stuck = table(['K♣ Q♦', 'A♠ 2♦'])
+    stuck.stock = []
+    stuck.shuffles = 2
+    expect(applyPlay(stuck, '🎲 Drew a card')).toBe(true)
+    expect(stuck.winners).toEqual([1])
   })
 })

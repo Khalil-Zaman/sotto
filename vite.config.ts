@@ -26,7 +26,8 @@ function csp(env: Record<string, string>): Plugin {
     `connect-src ${connect.join(' ')}`,
     "media-src blob:",
     "worker-src 'self'",
-    "manifest-src 'self'",
+    // data: lets the app point an iPhone's Home Screen icon at the person's own chats.
+    "manifest-src 'self' data:",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -37,6 +38,14 @@ function csp(env: Record<string, string>): Plugin {
     transformIndexHtml: (html) =>
       html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`),
   }
+}
+
+/** src/pwa/install.ts adds the manifest at runtime, because iOS only reads the first one. */
+const noStaticManifest: Plugin = {
+  name: 'sotto-manifest',
+  apply: 'build',
+  enforce: 'post',
+  transformIndexHtml: { order: 'post', handler: (html) => html.replace(/\s*<link rel="manifest"[^>]*>/, '') },
 }
 
 export default defineConfig(({ mode }) => {
@@ -71,6 +80,7 @@ export default defineConfig(({ mode }) => {
         },
         injectManifest: { rollupFormat: 'iife', globPatterns: ['**/*.{js,css,html,svg,png,woff2}'] },
       }),
+      noStaticManifest,
     ],
     build: {
       target: 'es2022', sourcemap: true,

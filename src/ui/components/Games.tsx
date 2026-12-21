@@ -115,16 +115,16 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
                 </button>
               ))}
             </div>
-            <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-300">Card tables · 3–5 players</h3>
+            <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-300">Card tables</h3>
             {cardKinds.map((k, i) => (
               <button key={k} disabled={busy} className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700"
                 onClick={() => void send(cardInvite(k))}>
                 <span aria-hidden className="flex size-[60px] shrink-0 items-center justify-center -space-x-3 rounded-xl bg-[#104c44]">
-                  <span className="grid h-10 w-7 -rotate-12 place-items-center rounded bg-white text-ink-900 shadow">{['♠','♣','♠'][i]}</span>
-                  <span className="grid h-10 w-7 rotate-12 place-items-center rounded bg-white text-lg font-bold text-rose-700 shadow">{['10','A','8'][i]}</span>
+                  <span className="grid h-10 w-7 -rotate-12 place-items-center rounded bg-white text-ink-900 shadow">{['♥','♠','♣','♠'][i]}</span>
+                  <span className="grid h-10 w-7 rotate-12 place-items-center rounded bg-white text-lg font-bold text-rose-700 shadow">{['7','10','A','8'][i]}</span>
                 </span>
                 <span className="flex-1 font-semibold">{cardGames[k].name}
-                  <span className="block text-xs font-normal text-slate-600 dark:text-slate-300">{cardGames[k].hint}</span>
+                  <span className="block text-xs font-normal text-slate-600 dark:text-slate-300">{cardGames[k].hint} · {cardGames[k].min}–5 players</span>
                 </span>
                 <span className="pr-2 text-sm font-bold text-brand-700 dark:text-brand-100">Start</span>
               </button>

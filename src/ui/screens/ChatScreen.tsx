@@ -34,7 +34,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   const room = snap.rooms.find((r) => r.id === roomId)
   const status = snap.status[roomId]
   const [inviteOpen, setInviteOpen] = useState(() => hasInviteRequest(roomId))
-  useEffect(() => clearInviteRequest(roomId), [roomId])
+  useEffect(() => () => clearInviteRequest(roomId), [roomId]) // on leaving, so a reload keeps it
   const [profileOpen, setProfileOpen] = useState(false)
   const [replyTo, setReplyTo] = useState<MessageView | null>(null)
   const [selected, setSelected] = useState<MessageView | null>(null)
@@ -159,7 +159,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
       />
 
       {status?.recovering && <p role="status" className="border-t border-slate-900/5 bg-amber-50 px-4 py-2.5 text-center text-sm text-amber-900 dark:border-white/5 dark:bg-amber-500/10 dark:text-amber-200">
-        Identity restored. You can send once another member is online.
+        {engine.getRoom().handoverAt ? 'Getting your recent messages. You can send in a moment.' : 'Identity restored. You can send once another member is online.'}
       </p>}
       <Composer
         disabled={status?.recovering ?? false}
@@ -169,9 +169,8 @@ export function ChatScreen({ roomId }: { roomId: string }) {
         membersByPub={membersByPub}
         onCancelReply={() => setReplyTo(null)}
         onSend={async (text) => {
-          const reply = replyTo?.id
+          await engine.sendChat(text, replyTo?.id)
           setReplyTo(null)
-          await engine.sendChat(text, reply)
         }}
         onTyping={(on) => engine.setTyping(on)}
       />
@@ -195,7 +194,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
         }}
       />
       <MessageInfo message={infoFor} members={room.members} onClose={() => setInfoFor(null)} />
-      <InviteSheet roomId={roomId} open={inviteOpen} onClose={() => setInviteOpen(false)} />
+      <InviteSheet roomId={roomId} open={inviteOpen} onClose={() => { clearInviteRequest(roomId); setInviteOpen(false) }} />
       <ProfileSheet open={profileOpen} onClose={() => setProfileOpen(false)} />
     </div>
   )
@@ -484,6 +483,7 @@ function Composer({
 }) {
   const draftKey = `sotto.draft.${roomId}`
   const [text, setText] = useState(() => sessionStorage.getItem(draftKey) ?? '')
+  const [sending, setSending] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -500,10 +500,18 @@ function Composer({
 
   const send = async () => {
     const value = text.trim()
-    if (!value || disabled) return
-    setText('')
+    if (!value || disabled || sending) return
     onTyping(false)
-    await onSend(value)
+    // Keep the text until it's saved: sending can wait a few seconds just after opening.
+    setSending(true)
+    try {
+      await onSend(value)
+      setText((now) => (now.startsWith(text) ? now.slice(text.length) : now))
+    } catch {
+      // still in the box
+    } finally {
+      setSending(false)
+    }
     ref.current?.focus()
   }
 
@@ -566,7 +574,8 @@ function Composer({
         <button
           type="submit"
           aria-label="Send"
-          disabled={disabled || !text.trim()}
+          aria-busy={sending}
+          disabled={disabled || sending || !text.trim()}
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-700 text-white transition enabled:active:scale-90 disabled:opacity-40 dark:bg-brand-600"
         >
           <SendIcon size={20} />

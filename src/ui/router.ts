@@ -70,7 +70,9 @@ export function useRoute(): Route {
 }
 
 /** One-shot request for the chat screen to open its invite sheet (after creating a chat). */
-const inviteRequests = new Set<string>()
-export const requestInviteSheet = (roomId: string) => void inviteRequests.add(roomId)
-export const hasInviteRequest = (roomId: string) => inviteRequests.has(roomId)
-export const clearInviteRequest = (roomId: string) => void inviteRequests.delete(roomId)
+const inviteKey = 'sotto.invite' // survives a reload
+export const requestInviteSheet = (roomId: string) => sessionStorage.setItem(inviteKey, roomId)
+export const hasInviteRequest = (roomId: string) => sessionStorage.getItem(inviteKey) === roomId
+export const clearInviteRequest = (roomId: string) => {
+  if (hasInviteRequest(roomId)) sessionStorage.removeItem(inviteKey)
+}

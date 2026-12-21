@@ -67,8 +67,8 @@ export class IdbStore implements Store {
     const saved = await tx.objectStore('self').get('self')
     if (!saved) throw Error('Missing profile.')
     // Notification addresses belong to this browser, not to the chats.
-    const { push: _push, ...self } = saved
-    const rooms = (await tx.objectStore('rooms').getAll()).map(({ pushSent: _sent, ...room }) => room)
+    const { push: _push, claim: _claim, moved: _moved, handedOver: _handed, claimSeen: _seen, ...self } = saved
+    const rooms = (await tx.objectStore('rooms').getAll()).map(({ pushSent: _sent, claimSent: _claimed, ...room }) => room)
     const events = await tx.objectStore('events').getAll()
     const clocks: ChatTransfer['clocks'] = []
     let cursor = await tx.objectStore('clocks').openCursor()
@@ -112,6 +112,13 @@ export class IdbStore implements Store {
 
   async loadSelf() {
     return this.db.get('self', 'self')
+  }
+  /** All or nothing, or an interrupted first launch would pair the chats with a new identity. */
+  async installHandover(self: SelfRecord, rooms: RoomRecord[]) {
+    const tx = this.db.transaction(['self', 'rooms'], 'readwrite')
+    void tx.objectStore('self').put(self, 'self')
+    for (const room of rooms) void tx.objectStore('rooms').put(room)
+    await tx.done
   }
   async saveSelf(self: SelfRecord) {
     await this.db.put('self', self, 'self')

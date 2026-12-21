@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import {
   burnOnPickup, cardGames, count, dealText, face, joinText, options, playText, rank, source, suits,
-  type CardRound, type Table,
+  meldOf, points, type CardRound, type Table,
 } from '../../messaging/cards'
 import { gameStatus } from '../../messaging/games'
 import { Button } from './common'
@@ -55,14 +55,15 @@ export function CardTable({ round: r, self, name, busy, send, seed }: {
             <div className="mb-3 flex justify-center -space-x-2" aria-hidden>
               {[44, 46, 45].map(c => <span key={c} className="first:-rotate-12 last:rotate-12"><Card c={c} /></span>)}
             </div>
-            <p className="text-sm">3–5 players · Host deals</p>
+            <p className="text-sm">{cardGames[r.kind].min}–5 players · Host deals</p>
           </div>
         ) : done ? (
           <ol className="mt-3 border-t border-white/20 pt-2">
             {t.out.map((i, place) => (
               <li key={i} className="flex justify-between gap-2 py-1 text-sm">
                 <span className="truncate">{place + 1}. {name(r.players[i]!)}</span>
-                {place === 0 && <strong className="text-amber-200">{r.kind === 'presidents' ? 'President' : 'Winner'}</strong>}
+                {(r.kind === 'rummy' ? t.winners.includes(i) : place === 0) && <strong className="text-amber-200">{r.kind === 'presidents' ? 'President' : 'Winner'}</strong>}
+                {r.kind === 'rummy' && !t.winners.includes(i) && <span>{points(t.seats[i]!.hand)} points left</span>}
                 {place === t.seats.length - 1 && r.kind === 'palace' && <strong>Last out</strong>}
               </li>
             ))}
@@ -73,21 +74,22 @@ export function CardTable({ round: r, self, name, busy, send, seed }: {
               {r.kind !== 'presidents' && <span className="playing-back" aria-label="Draw pile">{t.stock.length}</span>}
               <div className="flex -space-x-2">
                 {t.pile.length ? t.pile.slice(-(t.size || 1)).map(c => <Card c={c} key={c} />) :
-                  <span className="grid h-16 w-14 place-items-center rounded-lg border border-dashed border-white/50 text-xs">Lead</span>}
+                  <span className="grid h-16 w-14 place-items-center rounded-lg border border-dashed border-white/50 text-xs">{r.kind === 'rummy' ? 'Empty' : 'Lead'}</span>}
               </div>
               <span className="text-center text-sm">
-                {r.kind === 'eights' ? <>Suit <b className="text-xl">{suits[t.suit]}</b></> :
+                {r.kind === 'rummy' ? 'Discards' : r.kind === 'eights' ? <>Suit <b className="text-xl">{suits[t.suit]}</b></> :
                   r.kind === 'presidents' ? ['Any set','Single','Pair','Triple','Four'][t.size] : t.pile.length + ' in pile'}
               </span>
             </div>
             <p className="text-center text-sm text-teal-100">{t.last}</p>
+            {r.kind === 'rummy' && seat < 0 && <Melds t={t} />}
           </>
         )}
       </div>
       {!t ? (
         <div className="mt-3">
           {seat === 0 ? (
-            <Button className="w-full" disabled={busy || r.players.length < 3}
+            <Button className="w-full" disabled={busy || r.players.length < cardGames[r.kind].min}
               onClick={() => send(dealText(r.moves, seed(r.id)), tip)}>Deal cards</Button>
           ) : seat < 0 && r.players.length < 5 ? (
             <Button className="w-full" disabled={busy} onClick={() => send(joinText(seed(r.id)), r.id)}>Join table</Button>
@@ -99,6 +101,7 @@ export function CardTable({ round: r, self, name, busy, send, seed }: {
       ) : !done && (
         seat < 0 ? <p className="mt-3 text-center">Watching this round</p> :
         t.out.includes(seat) ? <p className="mt-3 text-center">You finished #{t.out.indexOf(seat) + 1}</p> :
+        r.kind === 'rummy' ? <RummyHand key={tip} t={t} seat={seat} busy={busy} submit={text => send(text, tip)} /> :
         <Hand key={tip} t={t} seat={seat} busy={busy} submit={text => send(text, tip)} />
       )}
       <details className="mt-3 text-sm">
@@ -113,6 +116,79 @@ function Card({ c }: { c: number }) {
   return <span className={`playing-card ${[1, 2].includes(c % 4) ? 'text-rose-700' : 'text-ink-900'}`}>
     <span>{face(c).slice(0, -1)}</span><span className="text-2xl leading-none">{suits[c % 4]}</span>
   </span>
+}
+
+function Melds({ t, picked, add }: { t: Table; picked?: number; add?: (to: number[]) => void }) {
+  if (!t.melds!.length) return null
+  return (
+    <div aria-label="On the table" role="group" className="mt-3 flex flex-wrap justify-center gap-2">
+      {t.melds!.map(meld => {
+        const fits = add && picked !== undefined && !!meldOf([...meld, picked])
+        const label = meld.map(face).join(' ')
+        const cards = meld.map(c => (
+          <span key={c} className={`rounded bg-white px-1.5 py-1 text-sm font-bold shadow ${[1, 2].includes(c % 4) ? 'text-rose-700' : 'text-ink-900'}`}>{face(c)}</span>
+        ))
+        return fits ? (
+          <button key={label} aria-label={`Add ${face(picked)} to ${label}`} onClick={() => add(meld)}
+            className="flex min-h-11 items-center gap-0.5 rounded-lg bg-brand-600 p-1.5 ring-2 ring-amber-300">{cards}</button>
+        ) : <span key={label} className="flex min-h-11 items-center gap-0.5 rounded-lg bg-[#104c44] p-1.5">{cards}</span>
+      })}
+    </div>
+  )
+}
+
+function RummyHand({ t, seat, busy, submit }: { t: Table; seat: number; busy: boolean; submit: (text: string) => void }) {
+  const [picked, setPicked] = useState<number[]>([])
+  const [byRank, setByRank] = useState(() => sessionStorage.getItem('sotto.rummy-sort') === 'rank')
+  const active = t.current === seat && !busy
+  const plays = active ? options(t) : []
+  const { hand } = t.seats[seat]!
+  // Two is stored above the ace, so put it back at the bottom.
+  const order = (c: number) => (rank(c) + 1) % 13
+  const cards = [...hand].sort((a, b) => byRank ? order(a) - order(b) || a - b : a % 4 - b % 4 || order(a) - order(b))
+  const one = picked.length === 1 ? picked[0]! : undefined
+  const meld = plays.find(p => p.action === 'meld' && p.cards.length === picked.length && p.cards.every(c => picked.includes(c)))
+  const discard = plays.find(p => p.action === 'discard' && p.card === one)
+  const pickup = plays.find(p => p.action === 'pickup')
+  const drawing = active && t.drawn === undefined
+  const sort = () => {
+    sessionStorage.setItem('sotto.rummy-sort', byRank ? 'suit' : 'rank')
+    setByRank(!byRank)
+  }
+  return (
+    <section aria-label="Your cards" className="mt-3">
+      <Melds t={t} picked={active && !drawing ? one : undefined}
+        add={to => submit(playText({ action: 'add', card: one!, to }))} />
+      <div className="mt-3 mb-2 flex items-center justify-between text-sm font-semibold">
+        <span>Your hand · {hand.length}</span>
+        <button className="min-h-11 px-2 text-brand-700 dark:text-brand-100" onClick={sort}>Sort by {byRank ? 'suit' : 'number'}</button>
+      </div>
+      <div className="flex flex-wrap justify-center gap-1.5 py-1">
+        {cards.map(c => (
+          <button key={c} aria-label={face(c)} aria-pressed={picked.includes(c)} disabled={!active || drawing}
+            className={`rounded-lg transition-transform aria-pressed:-translate-y-1 aria-pressed:ring-2 aria-pressed:ring-brand-500 ${c === t.drawn && t.current === seat ? 'ring-2 ring-amber-400' : ''}`}
+            onClick={() => setPicked(picked.includes(c) ? picked.filter(x => x !== c) : [...picked, c])}><Card c={c} /></button>
+        ))}
+      </div>
+      {drawing ? (
+        <div className="mt-3 flex gap-2">
+          <Button className="flex-1" onClick={() => submit(playText({ action: 'draw' }))}>Draw from deck</Button>
+          {pickup?.action === 'pickup' && <Button className="flex-1" variant="secondary" onClick={() => submit(playText(pickup))}>Take {face(pickup.card)}</Button>}
+        </div>
+      ) : active && <>
+        <div className="mt-3 flex gap-2">
+          <Button className="flex-1" variant={meld ? 'primary' : 'secondary'} disabled={!meld} onClick={() => submit(playText(meld!))}>Lay down</Button>
+          <Button className="flex-1" variant={discard ? 'primary' : 'secondary'} disabled={!discard} onClick={() => submit(playText(discard!))}>
+            Discard{one === undefined ? '' : ' ' + face(one)}
+          </Button>
+        </div>
+        <p className="mt-2 text-center text-xs text-slate-600 dark:text-slate-300">
+          {one !== undefined && !discard ? 'You just took that card, so discard another.' :
+            'Pick three or more to lay down, or one to discard or add to the table.'}
+        </p>
+      </>}
+    </section>
+  )
 }
 
 function Hand({ t, seat, busy, submit }: { t: Table; seat: number; busy: boolean; submit: (text: string) => void }) {

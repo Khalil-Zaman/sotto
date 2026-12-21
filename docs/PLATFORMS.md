@@ -20,6 +20,8 @@ background execution without push. Sotto assumes it's only connected while visib
   unless the site is added to the Home Screen. Settings explains this, and adding to the Home Screen is
   the recommended way to use Sotto on iOS.
 - *Expected:* backgrounding suspends the page within seconds.
+- *Checked on the iOS 27.1 simulator:* a Home Screen app starts with empty storage, so its icon carries the
+  person and chats over. Older iOS versions and Chrome on iPhone are untested.
 - `navigator.storage.persist()` is requested when you create or join a chat. Safari's answer varies.
 - Web Locks are used for single-tab mode. Where they're unavailable, the app runs without the guard.
 

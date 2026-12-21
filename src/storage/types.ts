@@ -23,6 +23,16 @@ export interface SelfRecord {
   profile: Profile
   settings: Settings
   createdAt: number
+  /** When the name and picture were last chosen, if known. */
+  profileAt?: number
+  /** Set once this copy has claimed to be the active one. Never leaves with a chat transfer. */
+  claim?: { id: string; ts: number }
+  /** Took over from another copy, by Home Screen icon or by taking back. */
+  handedOver?: boolean
+  /** Time in the newest claim that paused this copy. */
+  claimSeen?: number
+  /** Another copy took over at this time, so this one is paused. */
+  moved?: number
   /** This browser's notification address. Never leaves with a chat transfer. */
   push?: PushSub
   /** Identity came from a backup, so rooms joined by link may already hold our events. */
@@ -42,6 +52,10 @@ export interface RoomRecord {
   /** Offline delivery choice for this chat. Missing follows the setting. */
   mailboxChoice?: boolean
   deletions?: Deletion[]
+  /** Continued from another copy at this time, whose recent events the relays still hold. */
+  handoverAt?: number
+  /** When this room last heard our claim. Never leaves with a chat transfer. */
+  claimSent?: number
   /** Latest notification address from each member. */
   pushTargets?: PushNotice[]
   /** The address this room last got from us ('' = withdrawn). Never leaves with a chat transfer. */

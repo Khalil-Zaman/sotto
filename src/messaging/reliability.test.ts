@@ -66,6 +66,8 @@ it('a restored identity continues its numbering, so nothing it sends is rejected
   expect(c.getRoom().seq).toBeGreaterThanOrEqual(seq)
   await c.sendChat('from the new phone')
   await until(async () => (await chatTexts(bob, b.roomId)).includes('from the new phone'))
+  // The shuffled hub may deliver the history after the frame that ends it.
+  await until(async () => (await chatTexts(phone, b.roomId)).length === 2)
   expect(await chatTexts(phone, b.roomId)).toEqual(['one', 'from the new phone'])
   expect(b.stats.rejected.equivocation).toBeUndefined()
   // Bob must know the new phone's inbox key, or private snaps to it can't be opened.

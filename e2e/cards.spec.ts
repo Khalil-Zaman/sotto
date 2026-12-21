@@ -1,6 +1,44 @@
 import { expect, test } from '@playwright/test'
 import { createChat, messages, openInvite, person } from './helpers'
 
+test('two people play Rummy: draw, discard, and pick up after a reload', async ({ browser }) => {
+  const people = await Promise.all(['Alice', 'Bob'].map(name => person(browser, name)))
+  const [host, bob] = people as [typeof people[0], typeof people[0]]
+  await openInvite(bob, await createChat(host.page, 'Rummy night'))
+  const button = (p: typeof host, name: string | RegExp) => p.page.getByRole('dialog').getByRole('button', { name })
+  const hand = (p: typeof host) => p.page.getByRole('dialog').getByLabel('Your cards')
+  await host.page.getByRole('button', { name: 'Games', exact: true }).click()
+  await button(host, /Rummy.*Start/).click()
+  await expect(button(host, 'Deal cards')).toBeDisabled()
+  await messages(bob.page).filter({ hasText: 'Rummy · Join the table' }).click()
+  await button(bob, 'Join table').click()
+  await button(host, 'Deal cards').click()
+  for (const p of people) await expect(hand(p)).toContainText('Your hand · 10')
+  // The player after the dealer starts, and can't discard before drawing.
+  await expect(hand(bob).locator('button[aria-pressed]:enabled')).toHaveCount(0)
+  await expect(button(host, 'Draw from deck')).toHaveCount(0)
+  await button(bob, 'Draw from deck').click()
+  await expect(hand(bob)).toContainText('Your hand · 11')
+  await bob.page.screenshot({ path: test.info().outputPath('rummy.png') })
+  await hand(bob).locator('button[aria-pressed]').first().click()
+  await button(bob, /^Discard ./).click()
+  await expect(hand(bob)).toContainText('Your hand · 10')
+  // Take the discard. That same card can't go straight back.
+  const take = button(host, /^Take /)
+  const card = (await take.textContent())!.replace('Take ', '')
+  await take.click()
+  await expect(hand(host)).toContainText('Your hand · 11')
+  await button(host, card).first().click()
+  await expect(button(host, /^Discard /)).toBeDisabled()
+  await host.page.reload()
+  await messages(host.page).filter({ hasText: 'Rummy · Join the table' }).click()
+  await expect(hand(host)).toContainText('Your hand · 11')
+  await hand(host).locator(`button[aria-pressed]:not([aria-label="${card}"])`).first().click()
+  await button(host, /^Discard ./).click()
+  await expect(button(bob, 'Draw from deck')).toBeVisible()
+  await Promise.all(people.map(p => p.context.close()))
+})
+
 test('three people join and play all card tables, then resume after reload', async ({ browser }) => {
   const people = await Promise.all(['Alice', 'Bob', 'Carol'].map(name => person(browser, name)))
   const host = people[0]!

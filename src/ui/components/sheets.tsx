@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { appBaseUrl, buildInviteLink } from '../../app/invite'
+import { appBaseUrl, buildInviteLink, parseInviteHash } from '../../app/invite'
 import { AVATAR_COLORS, AVATAR_EMOJIS } from '../../app/names'
 import { LIMITS } from '../../protocol/schema'
 import type { Profile } from '../../storage/types'
 import { useController, useSnapshot } from '../context'
+import { navigate } from '../router'
 import { Avatar, Button, Sheet } from './common'
 import { CopyIcon, LockIcon, ShareIcon } from './icons'
 
@@ -83,8 +84,26 @@ export function NewChatSheet({
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    if (open) setTitle('')
+    if (!open) return
+    setTitle('')
+    setLink('')
+    setBad(false)
   }, [open])
+  const [link, setLink] = useState('')
+  const [bad, setBad] = useState(false)
+  const join = async () => {
+    const at = link.indexOf('#join=')
+    const invite = at < 0 ? null : parseInviteHash(link.slice(at).trim())
+    if (!invite) return setBad(true)
+    setBusy(true)
+    try {
+      const roomId = await controller.joinInvite(invite)
+      onClose()
+      navigate({ name: 'chat', roomId })
+    } finally {
+      setBusy(false)
+    }
+  }
   const create = async () => {
     setBusy(true)
     try {
@@ -120,6 +139,17 @@ export function NewChatSheet({
         <Button type="submit" className="w-full" disabled={busy}>
           Create and get invite link
         </Button>
+      </form>
+      <form className="mt-5 border-t border-slate-400/25 pt-4" onSubmit={(e) => { e.preventDefault(); void join() }}>
+        <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300" htmlFor="invite-paste">
+          Or paste an invite link
+        </label>
+        <div className="flex gap-2">
+          <input id="invite-paste" className="room-input min-w-0 flex-1" value={link} onChange={(e) => { setLink(e.target.value); setBad(false) }}
+            autoCapitalize="none" autoComplete="off" spellCheck={false} maxLength={2000} />
+          <Button type="submit" variant="secondary" disabled={busy || !link.trim()}>Join</Button>
+        </div>
+        {bad && <p role="alert" className="mt-2 text-sm text-red-600">That invite link is incomplete. Copy it again.</p>}
       </form>
     </Sheet>
   )

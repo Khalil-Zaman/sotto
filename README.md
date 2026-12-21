@@ -73,10 +73,11 @@ a photo to caption or a prompt for others to photograph. In Caption This, vote f
 you like. The host picks the winning entry.
 
 Open **Games** in a room. For **3–5 players**, start a card table. Friends tap the invitation in
-chat and choose **Join table**. When everyone is seated, the host taps **Deal cards**.
+chat and choose **Join table**. Rummy also works with two. When everyone is seated, the host taps **Deal cards**.
 
 | Game | How to play |
 | --- | --- |
+| Rummy | Draw from the deck or take the top discard, lay down sets and runs, add to anything on the table, then discard. First to empty their hand wins. Two to five players. |
 | Palace | Play equal or higher cards, then clear your face-up and blind cards. Twos reset and tens burn. With two players left every third pickup burns the pile to keep play moving. |
 | Presidents | Beat the previous set with the same number of higher cards or pass until the pile clears. First out becomes President. Each round starts fresh. |
 | Crazy Eights | Match the rank or suit, or play an eight and choose a new suit. Empty your hand first. |
@@ -145,6 +146,10 @@ can close Sotto once the message or snap says **Queued**. This means the relay a
 
 Where a deployment adds the push forwarder, people can turn on **notifications** and get a buzz with the
 message while Sotto is closed. On iPhone, Sotto must be on the Home Screen.
+
+**Adding Sotto to an iPhone Home Screen** keeps your name and chats. Join a chat in the browser first,
+then add it. From then on use the app: the browser copy steps aside, because one person can only be
+active in one place. Links you tap still open the browser, so paste invites into **New room** in the app.
 
 It covers your current profile and inbox public key plus new messages, receipts, moves, reactions
 and, when configured, media. In chats from before it was available, it starts at your oldest message

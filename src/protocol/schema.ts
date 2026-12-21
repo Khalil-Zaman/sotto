@@ -420,6 +420,33 @@ export function isPushPacket(x: unknown): x is PushPacket {
   return isObj(x) && hasOnlyKeys(x, ['v', 'until', 'push']) && x.v === 1 && isInt(x.until, 1) && isPushNotice(x.push)
 }
 
+/** "This copy of Sotto is the active one." Same packet rules as notification addresses. */
+export interface ActiveClaim { from: string; id: string; ts: number; sig: string }
+export interface ClaimPacket { v: 1; until: number; active: ActiveClaim }
+export function isClaimPacket(x: unknown): x is ClaimPacket {
+  if (!isObj(x) || !hasOnlyKeys(x, ['v', 'until', 'active']) || x.v !== 1 || !isInt(x.until, 1) || !isObj(x.active)) return false
+  const a = x.active
+  return hasOnlyKeys(a, ['from', 'id', 'ts', 'sig']) && isPub(a.from) && isB64u(a.id, 16) && isInt(a.ts, 1) && isSig(a.sig)
+}
+
+/** What an iPhone Home Screen app needs to continue as the same person. */
+export interface Handover {
+  v: 1
+  at: number
+  key: string
+  profile: ProfileBody
+  receipts: boolean
+  offline?: boolean
+  rooms: { s: string; q: number; l: number; t?: string; o?: boolean }[]
+}
+export function isHandover(x: unknown): x is Handover {
+  const flag = (v: unknown) => v === undefined || typeof v === 'boolean'
+  return isObj(x) && hasOnlyKeys(x, ['v', 'at', 'key', 'profile', 'receipts', 'offline', 'rooms']) && x.v === 1 &&
+    isInt(x.at, 1) && isB64u(x.key, 32) && validBody('profile', x.profile) && typeof x.receipts === 'boolean' && flag(x.offline) &&
+    Array.isArray(x.rooms) && x.rooms.length <= 200 && x.rooms.every(r => isObj(r) && hasOnlyKeys(r, ['s', 'q', 'l', 't', 'o']) &&
+      isB64u(r.s, 32) && isInt(r.q) && isInt(r.l) && flag(r.o) && (r.t === undefined || (isStr(r.t, LIMITS.roomTitleChars) && cleanText(r.t))))
+}
+
 /** Decrypted notification. `e` is the sealed message itself, left out when it doesn't fit. */
 export interface PushPayload { r: string; n: string; t?: string; e?: SealedEvent }
 export function isPushPayload(x: unknown): x is PushPayload {

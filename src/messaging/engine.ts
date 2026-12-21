@@ -46,6 +46,10 @@ export interface EngineDeps {
   /** Current identity/profile/settings (read on every use so edits apply live). */
   getSelf: () => SelfRecord
   transports: TransportFactory
+  /** Our own newest profile in this room, found while continuing from another copy. */
+  adoptProfile?: (profile: BodyByType['profile'], ts: number) => Promise<void>
+  /** Sending waits for this, so a paused copy can find out before it reuses a number. */
+  ready?: () => Promise<void> | undefined
   now?: () => number
   random?: () => number
   /** Interval for periodic sync, expiry and reconnect checks. */
@@ -163,7 +167,12 @@ export class RoomEngine {
   }
 
   get recovering(): boolean {
-    return this.room.recovering === 'syncing'
+    return this.room.recovering === 'syncing' || this.yielded
+  }
+  private yielded = false
+  /** Another copy of this identity is active. Send nothing more, not even while stopping. */
+  yield() {
+    this.yielded = true
   }
 
   private get identity(): Identity {
@@ -364,6 +373,12 @@ export class RoomEngine {
     await this.locked(() => this.updateRoom({ pushTargets: this.room.pushTargets?.filter(t => t.sig !== notice.sig) }))
   }
 
+  async markClaimSent(ts: number) {
+    await this.locked(async () => {
+      if (this.running) await this.updateRoom({ claimSent: ts })
+    })
+  }
+
   async markPushSent(endpoint: string, ts: number) {
     await this.locked(async () => {
       if (this.running) await this.updateRoom({ pushSent: { endpoint, ts } })
@@ -413,7 +428,7 @@ export class RoomEngine {
       if (result === 'rejected') break
       if (typeof result !== 'object') continue
       changed = true
-      if (!result.gone && result.type === 'chat') this.pendingDelivered.add(e.id)
+      if (!result.gone && result.type === 'chat' && result.from !== this.identity.publicKey) this.pendingDelivered.add(e.id)
     }
     if (this.pendingDelivered.size) this.scheduleReceipts()
     if (changed) this.emit()
@@ -616,6 +631,7 @@ export class RoomEngine {
 
   /** Create, sign, encrypt and persist an event, then send it to every connected peer. */
   async publish<T extends EventType>(type: T, body: BodyByType[T], options: { exp?: number } = {}) {
+    await this.deps.ready?.()
     const record = await this.locked(async () => {
       if (this.recovering) throw Error(RECOVERING)
       const now = this.now()
@@ -753,13 +769,13 @@ export class RoomEngine {
 
   private async ensureProfilePublished() {
     if (this.recovering) return
-    const self = this.deps.getSelf()
     const events = await this.events()
     const mine = events
-      .filter((e) => e.from === self.identity.publicKey && e.type === 'profile' && e.inner)
+      .filter((e) => e.from === this.identity.publicKey && e.type === 'profile' && e.inner)
       .sort((a, b) => b.lamport - a.lamport)[0]
     const body = mine?.inner?.body as BodyByType['profile'] | undefined
-    const p = self.profile
+    if (body && this.room.handoverAt) await this.deps.adoptProfile?.(body, mine!.ts)
+    const p = this.deps.getSelf().profile
     if (!body || body.name !== p.name || body.emoji !== p.emoji || body.color !== p.color) {
       await this.publishProfile()
     }
@@ -942,7 +958,29 @@ export class RoomEngine {
     this.recoveryMark.set(peer, this.stats.stored)
     if (more) return this.sendSummaryTo(peer)
     if (!this.summarised.has(peer)) return // retried on the next tick
-    await this.locked(() => this.updateRoom({ recovering: 'done' }))
+    await this.finishRecovery()
+  }
+
+  /** Seen on a relay: we already used this number, even if the content can't be fetched. */
+  async noteOwn(seq: number, lamport: number) {
+    await this.locked(async () => {
+      if (seq > this.room.seq && seq - this.room.seq <= LIMITS.seqJump)
+        await this.updateRoom({ seq, lamport: Math.max(lamport, this.room.lamport) })
+    })
+  }
+
+  /**
+   * Our own numbering is known again, from a member or from the relays.
+   * `skip` leaves a gap for messages the relays may already have dropped.
+   */
+  async finishRecovery(skip = 0) {
+    if (skip) await this.locked(() => this.updateRoom({ seq: this.room.seq + skip }))
+    await this.locked(() => this.updateRoom({
+      recovering: 'done',
+      ...(this.room.handoverAt ? { lastReadAt: this.now() } : {}),
+      // What the other copy sent is on the relays already.
+      ...(this.room.mailbox ? { mailbox: { ...this.room.mailbox, after: this.room.seq } } : {}),
+    }))
     await this.loadLocalState() // own receipts arrived with the history
     await this.ensureProfilePublished()
     this.scheduleReceipts()
@@ -1031,7 +1069,7 @@ export class RoomEngine {
       return 'rejected'
     }
     const inner = opened.inner
-    if (mailbox && inner.from === this.identity.publicKey) return 'rejected'
+    if (mailbox && inner.from === this.identity.publicKey && !this.recovering) return 'rejected'
     const now = this.now()
     if (inner.ts > now + LIMITS.futureSkewMs) {
       this.reject('future-timestamp')

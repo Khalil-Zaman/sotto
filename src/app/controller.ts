@@ -9,7 +9,10 @@ import type { Mailbox } from './mailbox'
 import { provider, pushOrigin } from './mailConfig'
 import type { Pusher } from './pusher'
 import { newVapid } from '../crypto/push'
-import { fromB64u, toB64u } from '../crypto/encoding'
+import { fromB64u, randomBytes, toB64u } from '../crypto/encoding'
+import { handoverHash } from '../crypto/handover'
+import { addManifest } from '../pwa/install'
+import { isInstalled, isIOS } from '../pwa/platform'
 import { clearNotices, describe, showNotice } from '../pwa/notice'
 import { generateIdentity, identityFromSecret } from '../crypto/identity'
 import { newRoomSecret, roomIdFromSecret } from '../crypto/room'
@@ -18,12 +21,12 @@ import { buildRoomView, type RoomView } from '../messaging/view'
 import type { TransportFactory } from '../network/transport'
 import { IdbStore } from '../storage/idb'
 import { MemoryStore } from '../storage/memory'
-import type { SnapBody } from '../protocol/schema'
+import type { Handover, SnapBody } from '../protocol/schema'
 import type { Profile, RoomRecord, SelfRecord, Settings, Store, StoredEvent } from '../storage/types'
 import type { Invite } from './invite'
 import { randomProfile } from './names'
 
-export type Phase = 'loading' | 'ready' | 'other-tab' | 'taken-over' | 'paused' | 'error'
+export type Phase = 'loading' | 'ready' | 'other-tab' | 'taken-over' | 'paused' | 'moved' | 'error'
 
 export interface StorageInfo {
   /** IndexedDB available (false = memory only, history lost on close) */
@@ -46,6 +49,11 @@ export interface Snapshot {
 
 type Listener = () => void
 
+/** Newer than the claim it replaces, even if that device's clock is ahead. */
+const newClaim = (seen = 0) => ({ id: toB64u(randomBytes(16)), ts: Math.max(Date.now(), seen + 1) })
+/** Only iPhones, and anyone who has already moved, can have a second copy. */
+const mayHaveMoved = (self: SelfRecord) => !!self.claim || isIOS()
+
 const LOCK_NAME = 'sotto-active-tab'
 
 export class AppController {
@@ -66,7 +74,8 @@ export class AppController {
     storage: { durable: false, persisted: null },
   }
 
-  constructor(private transports: TransportFactory) {}
+  /** `handover`: what this app's Home Screen icon carried across from the browser. */
+  constructor(private transports: TransportFactory, private handover?: Handover) {}
 
   // ---------------------------------------------------------- snapshot
 
@@ -86,6 +95,7 @@ export class AppController {
     for (const [id, e] of this.engines) status[id] = e.status()
     this.snap = { ...this.snap, ...patch, rooms, status, self: this.self }
     this.listeners.forEach((l) => l())
+    this.offerHandover()
   }
 
   // ---------------------------------------------------------- lifecycle
@@ -143,6 +153,9 @@ export class AppController {
     }
     let self = await this.store.loadSelf()
     let isNewUser = false
+    // An app that already has chats keeps them. The icon repeats this on every launch.
+    if (this.handover && durable && !(await this.store.listRooms()).length) self = await this.acceptHandover(this.handover, self)
+    this.handover = undefined
     if (!self) {
       self = {
         identity: generateIdentity(),
@@ -165,14 +178,126 @@ export class AppController {
       this.publish({ phase: 'paused' })
       return
     }
-    for (const room of await this.store.listRooms()) await this.startRoom(room)
+    if (self.moved) {
+      this.publish({ phase: 'moved' })
+      return
+    }
+    for (const room of await this.store.listRooms()) {
+      if (this.self.moved) break
+      await this.startRoom(room)
+    }
+    if (this.self.moved) {
+      await this.stopRooms() // including any that were still opening
+      return
+    }
     this.publish({ phase: 'ready' })
 
     window.addEventListener('online', this.resumeAll)
+    if (isIOS() && !isInstalled()) window.addEventListener('hashchange', this.refreshOffer)
     document.addEventListener('visibilitychange', this.onVisibility)
     window.addEventListener('pageshow', this.resumeAll)
     void this.refreshStorageInfo()
     void this.checkPush().catch(() => undefined)
+  }
+
+  // ------------------------------------------------- iPhone Home Screen
+
+  /**
+   * Give a new Home Screen icon this person's key and chats. iOS reads it once
+   * per page load, so anything that changes later (name, message numbers) is
+   * recovered from the chats, and a different list of chats needs a fresh page.
+   */
+  private offerHandover() {
+    if (this.offered || this.offerTimer || this.snap.phase !== 'ready' || !isIOS() || isInstalled()) return
+    this.offerTimer = setTimeout(() => {
+      this.offerTimer = undefined
+      // An invite is still being joined.
+      if (this.snap.phase !== 'ready' || !this.engines.size || !this.snap.storage.durable || location.hash.startsWith('#join=')) return
+      const { identity, profile, settings } = this.self
+      const h: Handover = { v: 1, at: Date.now(), key: identity.secretKey, receipts: settings.readReceipts,
+        profile: { name: profile.name, emoji: profile.emoji, color: profile.color }, rooms: [] }
+      if (settings.offlineDelivery !== undefined) h.offline = settings.offlineDelivery
+      for (const [id, engine] of this.engines) {
+        const room = engine.getRoom()
+        const view = this.views.get(id)
+        const title = view?.hasExplicitTitle ? view.title : room.inviteTitle
+        h.rooms.push({ s: room.secret, q: room.seq, l: room.lamport, ...(title ? { t: title } : {}),
+          ...(room.mailboxChoice === undefined ? {} : { o: room.mailboxChoice }) })
+      }
+      this.offered = { rooms: this.roomSet(), at: h.at }
+      void addManifest(handoverHash(h)).catch(() => (this.offered = undefined))
+    }, 300)
+  }
+  private offerTimer?: ReturnType<typeof setTimeout>
+  private offered?: { rooms: string; at: number }
+  private roomSet = () => this.self.identity.publicKey + [...this.engines.keys()].sort().join()
+
+  /** Called between screens, when reloading loses nothing. */
+  private refreshOffer = () => {
+    if (this.snap.phase !== 'ready' || location.hash.startsWith('#join=')) return
+    if (!this.offered) this.offerHandover()
+    else if (this.offered.rooms !== this.roomSet() || this.offered.at + 86400000 < Date.now()) location.reload()
+  }
+
+  /** The other copy may have changed the name after the icon was made. */
+  private adoptProfile = async ({ name, emoji, color }: Profile, ts: number) => {
+    if (ts <= (this.self.profileAt ?? 0)) return
+    const { profile } = this.self
+    this.self = { ...this.self, profileAt: ts, profile: { name, emoji, color } }
+    await this.store.saveSelf(this.self)
+    this.publish({})
+    if (profile.name === name && profile.emoji === emoji && profile.color === color) return
+    // Chats that finished before this one have the older name.
+    for (const e of this.engines.values()) if (!e.recovering) void e.publishProfile().catch(() => undefined)
+  }
+
+  /** First launch from the Home Screen: continue as the person who added it. */
+  private async acceptHandover(h: Handover, existing: SelfRecord | undefined): Promise<SelfRecord> {
+    const identity = identityFromSecret(h.key)
+    // Taken once already. Deleted chats stay deleted.
+    if (existing?.handedOver) return existing
+    const settings: Settings = { readReceipts: h.receipts }
+    if (h.offline !== undefined) settings.offlineDelivery = h.offline
+    const self: SelfRecord = { identity, personKey: identity.publicKey, profile: h.profile, settings, createdAt: Date.now(), claim: newClaim(), profileAt: h.at, handedOver: true }
+    const rooms: RoomRecord[] = []
+    for (const r of h.rooms) {
+      const room: RoomRecord = { id: await roomIdFromSecret(r.s), secret: r.s, createdAt: h.at, lastActivity: h.at,
+        seq: r.q, lamport: r.l, lastReadAt: h.at, recovering: 'syncing', handoverAt: h.at }
+      if (r.t) room.inviteTitle = r.t
+      if (r.o !== undefined) room.mailboxChoice = r.o
+      if (provider && (r.o ?? h.offline ?? true)) room.mailbox = { provider, after: r.q }
+      rooms.push(room)
+    }
+    await (this.store as IdbStore).installHandover(self, rooms)
+    return self
+  }
+
+  /** The same person is active in another copy. Stop before sending anything. */
+  private async stepAside(claimSeen: number) {
+    if (this.self.moved) return
+    this.self = { ...this.self, moved: Date.now(), claimSeen }
+    for (const e of this.engines.values()) e.yield()
+    await this.store.saveSelf(this.self)
+    await this.stopRooms()
+    this.publish({ phase: 'moved' })
+  }
+
+  async takeBack() {
+    const { moved = Date.now(), ...self } = this.self
+    for (const room of await this.store.listRooms())
+      await this.store.putRoom({ ...room, recovering: 'syncing', handoverAt: moved, claimSent: undefined })
+    await this.store.saveSelf({ ...self, handedOver: true, claim: newClaim(self.claimSeen) })
+    location.reload()
+  }
+
+  private gates = new Map<string, { wait: Promise<void>; open: () => void }>()
+  /** Copies that might have been replaced check the relays first, for at most a few seconds. */
+  private gate(id: string) {
+    if (!mayHaveMoved(this.self)) return
+    let open = () => {}
+    const wait = new Promise<void>((resolve) => { open = resolve })
+    this.gates.set(id, { wait, open })
+    setTimeout(open, 4000)
   }
 
   private async stopRooms() {
@@ -209,10 +334,16 @@ export class AppController {
     const existing = this.engines.get(room.id)
     if (existing) return existing
     const engine = await RoomEngine.open(
-      { store: this.store, getSelf: () => this.self, transports: this.transports },
+      { store: this.store, getSelf: () => this.self, transports: this.transports, ready: () => this.gates.get(room.id)?.wait,
+        adoptProfile: this.adoptProfile },
       room
     )
+    if (provider && room.mailbox) this.gate(room.id)
     this.engines.set(room.id, engine)
+    if (this.self.moved) {
+      engine.yield()
+      return engine
+    }
     engine.subscribe(() => this.scheduleRefresh(room.id))
     engine.onLive = (e) => void this.noticeLive(room.id, e)
     await this.refreshView(room.id)
@@ -235,7 +366,7 @@ export class AppController {
       const engine = this.engines.get(id)
       // A restored identity can't send yet. refreshView tries again once it can.
       if (!engine || !provider) return
-      if (engine.recovering) {
+      if (engine.recovering && engine.getRoom().mailbox?.provider !== provider) {
         this.waitingMailbox.add(id)
         return
       }
@@ -260,6 +391,7 @@ export class AppController {
         }
         this.mailboxes.set(id, new Mailbox(engine, localDevice(this.self).device, () => this.publish(), {
           self: () => this.self, push: () => pushOrigin ? this.self.push : undefined, queued: (e) => pusher?.queued(e),
+          checked: () => this.gates.get(id)?.open(), moved: (ts) => void this.stepAside(ts),
         }))
       }
     }).catch(() => console.warn('Offline delivery could not start'))
@@ -290,7 +422,7 @@ export class AppController {
   notifications(): 'on' | 'off' | 'blocked' | 'install' | undefined {
     if (!pushOrigin || !this.snap.storage.durable) return undefined
     if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window))
-      return /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'install' : undefined
+      return isIOS() ? 'install' : undefined
     if (Notification.permission === 'denied') return 'blocked'
     return this.self?.push && Notification.permission === 'granted' ? 'on' : 'off'
   }
@@ -408,7 +540,14 @@ export class AppController {
     if (this.engines.has(roomId)) return roomId
     const room = await this.newRoomRecord(invite.secret)
     // A saved clock means this device already knows its own numbering here.
-    if (this.self.restored && !(await this.store.clock(roomId, this.self.identity.publicKey))?.seq) room.recovering = 'syncing'
+    if ((this.self.restored || this.self.handedOver) && !(await this.store.clock(roomId, this.self.identity.publicKey))?.seq) {
+      room.recovering = 'syncing'
+      // The other copy may have been in this chat. The relays know its recent numbers.
+      if (this.self.handedOver && !this.self.restored && provider && (this.self.settings.offlineDelivery ?? true)) {
+        room.handoverAt = Date.now()
+        room.mailbox = { provider, after: 0 }
+      }
+    }
     if (invite.title) room.inviteTitle = invite.title
     if (invite.inviterName) room.inviterName = invite.inviterName
     await this.store.putRoom(room)
@@ -448,7 +587,7 @@ export class AppController {
   // ------------------------------------------------------ profile/settings
 
   async updateProfile(profile: Profile) {
-    this.self = { ...this.self, profile }
+    this.self = { ...this.self, profile, profileAt: Date.now() }
     await this.store.saveSelf(this.self)
     this.publish({ isNewUser: false })
     await Promise.all([...this.engines.values()].filter((e) => !e.recovering).map((e) => e.publishProfile()))
@@ -512,6 +651,7 @@ export class AppController {
     if (this.engines.size) throw Error('This app already has rooms.')
     const receiver = await db.receiver()
     const data = await readTransfer(file, receiver)
+    data.self.claim = newClaim()
     this.transferStore('ready')
     if (this.engines.size) throw Error('This app already has rooms.')
     this.publish({ phase: 'loading' })
@@ -546,7 +686,7 @@ export class AppController {
     const parsed = JSON.parse(backup) as { app?: string; secretKey?: string; profile?: Profile }
     if (parsed.app !== 'sotto' || typeof parsed.secretKey !== 'string') throw new Error('Not a Sotto backup.')
     const identity = identityFromSecret(parsed.secretKey)
-    this.self = { ...this.self, identity, personKey: identity.publicKey, restored: true, profile: parsed.profile ?? this.self.profile }
+    this.self = { ...this.self, identity, personKey: identity.publicKey, restored: true, claim: newClaim(), profile: parsed.profile ?? this.self.profile }
     await this.store.saveSelf(this.self)
     this.publish({ isNewUser: false })
   }

@@ -6,6 +6,7 @@ import { useController, useSnapshot } from './context'
 import { navigate, useRoute } from './router'
 import { Button, Spinner } from './components/common'
 
+import { Moved } from './components/Moved'
 import { PausedMove } from './components/MoveChats'
 import { HomeScreen } from './screens/HomeScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
@@ -54,6 +55,7 @@ export function App() {
   }, [])
 
   if (snap.phase === 'paused') return <PausedMove />
+  if (snap.phase === 'moved') return <Moved />
   if (snap.phase === 'loading') return <Centered><Spinner size={28} /></Centered>
   if (snap.phase === 'error')
     return (

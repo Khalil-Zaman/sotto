@@ -1,13 +1,14 @@
 import { fromB64u, toB64u } from '../crypto/encoding'
 import { mailboxKeys, pack, signRelay, unpack, verifyRelay } from '../crypto/mail'
 import { deriveRoomKeys } from '../crypto/room'
+import { signClaim, verifyClaim } from '../crypto/handover'
 import { signNotice, verifyNotice } from '../crypto/push'
 import { openEvent } from '../crypto/seal'
 import type { RoomEngine } from '../messaging/engine'
 import { Blossom } from '../network/blossom'
 import { relays, media, provider } from './mailConfig'
 import { exchange, mailKind } from '../network/relay'
-import { isBundle, isMailPacket, isPushPacket, LIMITS, type MailPacket, type PushPacket, type PushSub, type RelayEvent, type SnapBody } from '../protocol/schema'
+import { isBundle, isClaimPacket, isMailPacket, isPushPacket, type ClaimPacket, LIMITS, type MailPacket, type PushPacket, type PushSub, type RelayEvent, type SnapBody } from '../protocol/schema'
 import type { SelfRecord, StoredEvent } from '../storage/types'
 
 const week = 7 * 86400000
@@ -27,6 +28,8 @@ type Post = {
 }
 type Link = { url: string; since: number; failed: number; retry: number }
 
+class MediaError extends Error {}
+
 export class Mailbox {
   private cancel = new AbortController()
   private blossom = media.length ? new Blossom(media, this.cancel.signal) : undefined
@@ -43,7 +46,8 @@ export class Mailbox {
   status = 'Connecting…'
 
   constructor(private engine: RoomEngine, private self: string, private notify: () => void,
-    private hooks: { self?: () => SelfRecord; push?: () => PushSub | undefined; queued?: (id: string) => void } = {}) {
+    private hooks: { self?: () => SelfRecord; push?: () => PushSub | undefined; queued?: (id: string) => void
+      checked?: () => void; moved?: (ts: number) => void } = {}) {
     engine.onOutgoing = this.wake
     this.wake()
   }
@@ -76,6 +80,7 @@ export class Mailbox {
       this.status = 'Relay unavailable. Retrying…'
     } finally {
       this.running = false
+      this.hooks.checked?.()
       if (!this.cancel.signal.aborted) {
         this.notify()
         this.timer = setTimeout(() => void this.run(), this.again ? 200 : 30000)
@@ -102,7 +107,7 @@ export class Mailbox {
     // Only the engine can renew an inbox. Reposting an old public key with a
     // fresh timestamp would make an expired key look usable to new members.
     const profile = bootstrap.find(e => e?.type === 'profile')
-    if (profile && profile.ts + week <= now && (pending.length || this.lastScan < 0)) {
+    if (!this.engine.recovering && profile && profile.ts + week <= now && (pending.length || this.lastScan < 0)) {
       this.cancel.signal.throwIfAborted()
       await this.engine.publishProfile()
     }
@@ -168,6 +173,15 @@ export class Mailbox {
       throw Error('Relay unavailable')
     }
     if (!results.some(r => r?.clean)) ok = false
+    // Continuing from another copy: the relays have told us everything it sent.
+    // Someone else's photo that won't download doesn't matter here.
+    if (this.engine.recovering && room.handoverAt && results.some(r => r?.read) && !results.some(r => r?.paused)) {
+      this.cancel.signal.throwIfAborted()
+      // Relays drop messages after a week, so leave room for ones we can't see.
+      await this.engine.finishRecovery(room.handoverAt < now - week + 86400000 ? 100_000 : 0)
+      this.again = true
+      return true
+    }
     // The post is gone once every relay has it, and marked once any relay does.
     if (selected.some(e => this.posts.get(e.id)?.queued === false)) ok = false
     if (ok && pending.length === selected.length) this.lastScan = room.seq
@@ -194,6 +208,7 @@ export class Mailbox {
       if (!post.waiting.size || (post.queued && post.refused >= 5)) this.posts.delete(id)
     }
     let clean = complete
+    let read = complete
     let paused = false
     let downloads = 0
     const deadline = Date.now() + 12000
@@ -209,26 +224,33 @@ export class Mailbox {
       this.seen.add(event.id)
       try {
         if (await this.receive(event, tag, key, encKey)) downloads++
-      } catch {
+      } catch (error) {
         this.seen.delete(event.id)
         clean = false
+        if (!(error instanceof MediaError)) read = false
       }
     }
     // Overlap allows for clock differences between phones. Until everything
     // is read, ask for the same range again.
     if (clean && !paused) link.since = Math.max(link.since, Math.floor(now / 1000) - 600)
-    return { clean, sent: accepted.size > 0 }
+    return { clean, read, paused, sent: accepted.size > 0 }
   }
 
   /** Tell the room where to notify us, or that we've stopped. */
   private async announce(key: Uint8Array, now: number) {
     const self = this.hooks.self?.()
-    if (!self || this.posts.has('push')) return
+    if (!self) return
+    const until = now + week
+    if (self.claim && !this.posts.has('claim') && (this.engine.getRoom().claimSent ?? 0) + announceEvery <= now) {
+      const packet: ClaimPacket = { v: 1, until, active: signClaim(self.identity, this.engine.roomId, self.claim.id, self.claim.ts) }
+      this.posts.set('claim', { content: toB64u(await pack(packet, key)), until, waiting: new Set(relays), queued: false, refused: 0,
+        accepted: () => this.engine.markClaimSent(now) })
+    }
+    if (this.posts.has('push')) return
     const sub = this.withdrawn ? undefined : this.hooks.push?.()
     const endpoint = sub?.endpoint ?? ''
     const sent = this.engine.getRoom().pushSent
     if ((sent?.endpoint ?? '') === endpoint && (!sub || sent!.ts + announceEvery > now)) return
-    const until = now + week
     const packet: PushPacket = { v: 1, until, push: signNotice(self.identity, this.engine.roomId, sub ?? null, now) }
     this.posts.set('push', { content: toB64u(await pack(packet, key)), until, waiting: new Set(relays), queued: false, refused: 0,
       accepted: () => this.engine.markPushSent(endpoint, now) })
@@ -275,6 +297,13 @@ export class Mailbox {
     if (e.kind !== mailKind || e.tags[0]?.[0] !== 't' || e.tags[0][1] !== tag ||
         e.tags[1]?.[0] !== 'expiration' || Number(e.tags[1][1]) * 1000 <= Date.now() || !await verifyRelay(e)) return
     const packet = await unpack(fromB64u(e.content), key)
+    if (isClaimPacket(packet)) {
+      const { active } = packet
+      const mine = this.hooks.self?.().claim
+      if (active.from === this.self && active.id !== mine?.id && active.ts > (mine?.ts ?? 0) &&
+          active.ts <= Date.now() + LIMITS.futureSkewMs && verifyClaim(this.engine.roomId, active)) this.hooks.moved?.(active.ts)
+      return
+    }
     if (isPushPacket(packet)) {
       const { push } = packet
       if (push.from !== this.self && push.ts <= Date.now() + LIMITS.futureSkewMs && verifyNotice(this.engine.roomId, push))
@@ -285,10 +314,11 @@ export class Mailbox {
     const { event, file } = packet
     const room = this.engine.getRoom()
     const opened = await openEvent(event, encKey, room.id)
-    if (!opened.ok || opened.inner.from === this.self) return
+    if (!opened.ok || (opened.inner.from === this.self && !this.engine.recovering)) return
     const inner = opened.inner
     if (inner.ts > Date.now() + LIMITS.futureSkewMs || packet.until > Math.min(inner.exp ?? Infinity, inner.ts + week) || inner.type === 'part') return
     this.cancel.signal.throwIfAborted()
+    if (inner.from === this.self) await this.engine.noteOwn(inner.seq, inner.lamport)
     if (inner.type === 'snap') {
       if (!file || !this.blossom) return
       const ids = (inner.body as SnapBody).parts
@@ -296,7 +326,7 @@ export class Mailbox {
         await this.engine.receiveMail([event])
         return
       }
-      const parts = await this.blossom.download(file)
+      const parts = await this.blossom.download(file).catch(() => { throw new MediaError() })
       if (!isBundle(parts, ids, room.id) || packet.until <= Date.now()) return
       this.cancel.signal.throwIfAborted()
       await this.engine.receiveMail([...parts, event])

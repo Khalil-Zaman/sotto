@@ -19,8 +19,9 @@ shuffle delivery order and block specific peer pairs.
 | Long history | 3,000 events sync despite a missing first sequence and capped summaries | `messaging/sync.test.ts` |
 | Recovery | Rejoin after deletion, stale counter recovery and failed transaction rollback | `messaging/engine.test.ts`, `storage/store.test.ts` |
 | Chess and checkers | seats, turn order, competing replies, replay reuse, castling, en passant, promotion, mate, forced jumps, crowning, blocked wins, draws and resignation | `messaging/boards.test.ts` |
-| Cards | 45 complete deals across 3–5 seats, legal plays, late joins, forged turns, seed shares and deal-ID independence, legacy table replay, mixed-format rejection, original and current reshuffles, wild suits, burns, passes and blind flips | `messaging/cards.test.ts` |
+| Cards | 60 complete deals across 3–5 seats plus 40 Rummy games with 2–5, sets and runs, draw before discard, lay-offs, points, legal plays, late joins, forged turns, seed shares and deal-ID independence, legacy table replay, mixed-format rejection, original and current reshuffles, wild suits, burns, passes and blind flips | `messaging/cards.test.ts` |
 | Room games | Legal turns, competing replies, draws, wins, gravity and full columns | `messaging/games.test.ts` |
+| Home Screen handover | malformed addresses refused; claims bound to their room; the app continues from relays with nobody online, takes a later name, reuses no number, and the old copy yields; long breaks skip ahead; a photo that won't download doesn't block sending | `app/handover.test.ts` |
 | Backoff | exponential growth, jitter, floor, reset | `messaging/sync.test.ts` |
 | Two peers | messages, profiles, acks; pending → sent → delivered → read only on evidence; read receipts can be turned off | `messaging/engine.test.ts` |
 | Three-device gossip | A sends while B is offline → C holds it → A leaves → B wakes and gets it from C → A later learns B's receipt via C | `messaging/engine.test.ts` |
@@ -60,7 +61,8 @@ desktop viewport and with Chromium's Pixel 7 phone emulation. The suite runs 52 
 | restored backup | sending blocked until a member is online, then delivery as the same person with two members |
 | inactive member | Read no longer waits for someone who left |
 | static build | CSP meta present and strict; manifest installable; service worker served |
-| cards | three isolated profiles join, deal and play all three games, then verify the hand survives reload |
+| cards | three isolated profiles join, deal and play Palace, Presidents and Crazy Eights, then verify the hand survives reload; two play Rummy |
+| iPhone Home Screen | emulated: the icon address carries the person and chat to empty storage, a later rename follows, two members remain, the browser steps aside and can take back; links can't plant an identity elsewhere; unsent text survives slow relays |
 | room games | Noughts and Crosses and Four in a Row, reload and rematch |
 | chess and checkers | concurrent boards, forced capture, reload, checkmate, rematch and thread isolation |
 | rejoin | delete, reload, rejoin and send while the other person is away |
@@ -82,6 +84,7 @@ None of the following has been verified. Each needs a person with the devices:
 - [ ] Two phones on different mobile networks (carrier NAT, where failures without TURN are expected)
 - [ ] App backgrounded and foregrounded on iOS and Android: reconnect and sync on resume
 - [ ] Move a chat from Safari to an empty Home Screen app via Files. Check the safety code, two members and replies after reopening both apps. If storage is shared, verify the chats appear automatically.
+- [ ] iPhone: tap an invite, rename, chat, add to the Home Screen. Same name and messages, two members. (Passed on the iOS 27.1 simulator only.)
 - [ ] Notifications with the app closed, on Android and on an iPhone Home Screen app; tap opens the chat
 - [ ] Install as a PWA on Android and iOS; offline launch of the app shell; update prompt
 - [ ] Firefox desktop and Android
