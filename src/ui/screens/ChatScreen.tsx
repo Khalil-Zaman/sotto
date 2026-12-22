@@ -4,7 +4,7 @@ import { challenge } from '../../messaging/media'
 import { snapOver } from '../../messaging/drawing'
 import { NotificationPrompt } from '../components/Notifications'
 import { EmojiPicker } from '../components/EmojiPicker'
-import { SnapCard } from '../components/SnapCard'
+import { inline, Reactions, SnapCard } from '../components/SnapCard'
 import { gameStatus, myTurn, type RoomGame } from '../../messaging/games'
 import type { EngineStatus } from '../../messaging/engine'
 import type { MemberView, MessageView, RoomView } from '../../messaging/view'
@@ -81,7 +81,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   const { rounds, byMessage } = room
   const self = engine.localDevice.person
   const turns = [...rounds.values()].filter(r => myTurn(r, self)).length
-  const fresh = room.snaps.filter(s => !challenge(s.mode) && s.from !== self && !s.opened.includes(self)).length
+  const fresh = room.snaps.filter(s => !challenge(s.mode) && !inline(s) && s.from !== self && !s.opened.includes(self)).length
   const viewSnap = (id: string) => { setGame(null); setPage({ id }) }
 
   return (
@@ -117,7 +117,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
           {fresh > 0 && <span title="Unopened">{fresh}</span>}
         </button>
       </nav>
-      <NotificationPrompt />
+      <NotificationPrompt compact />
       {game !== null && (
         <Suspense fallback={<Spinner />}>
           <Games room={room} engine={engine} rounds={rounds} active={game} select={setGame} view={viewSnap}
@@ -250,7 +250,7 @@ function MessageList({
   onSnap: (id: string) => void
   membersByPub: Map<string, MemberView>
   onSelect: (m: MessageView) => void
-  onReact: (m: MessageView, emoji: string, on: boolean) => void
+  onReact: (m: { id: string }, emoji: string, on: boolean) => void
   empty: React.ReactNode
 }) {
   const scroller = useRef<HTMLDivElement>(null)
@@ -265,6 +265,17 @@ function MessageList({
     const el = scroller.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [count, items])
+
+  // Photos finish loading and the emoji panel opens after the scroll above.
+  const content = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const observer = new ResizeObserver(() => { if (stick.current) el.scrollTop = el.scrollHeight })
+    observer.observe(el)
+    if (content.current) observer.observe(content.current)
+    return () => observer.disconnect()
+  }, [count === 0])
 
   const onScroll = useCallback(() => {
     const el = scroller.current
@@ -282,7 +293,7 @@ function MessageList({
       {count === 0 ? (
         empty
       ) : (
-        <div className="mx-auto mt-auto w-full max-w-3xl px-3 py-4">
+        <div ref={content} className="mx-auto mt-auto w-full max-w-3xl px-3 py-4">
           <p className="mx-auto mb-4 max-w-xs rounded-lg bg-amber-100/80 px-3 py-1.5 text-center text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
             🔒 End-to-end encrypted. Anyone with the invite can join.
           </p>
@@ -304,7 +315,7 @@ function MessageList({
                 )}
                 {'parts' in m ? (
                   <SnapCard snap={m} self={selfPub} name={nameOf} showName={isGroup && firstOfRun} over={snapOver(m, room.notes.get(m.id))}
-                    open={() => onSnap(m.id)} />
+                    open={() => onSnap(m.id)} onReact={(emoji, on) => onReact(m, emoji, on)} />
                 ) : <Bubble
                   game={game}
                   m={m}
@@ -341,7 +352,7 @@ function Bubble({
   tail: boolean
   membersByPub: Map<string, MemberView>
   onSelect: (m: MessageView) => void
-  onReact: (m: MessageView, emoji: string, on: boolean) => void
+  onReact: (m: { id: string }, emoji: string, on: boolean) => void
 }) {
   const press = useRef<ReturnType<typeof setTimeout> | null>(null)
   const quoted = game ? undefined : m.replyTo
@@ -412,22 +423,7 @@ function Bubble({
             {m.mine && <Ticks state={m.state} />}
           </span>
         </button>
-        {m.reactions.length > 0 && (
-          <div className="-mt-1 flex flex-wrap gap-1 px-1">
-            {m.reactions.map((r) => (
-              <button
-                key={r.emoji}
-                type="button"
-                onClick={() => onReact(m, r.emoji, !r.mine)}
-                aria-label={`${r.emoji} ${r.count}${r.mine ? ', including you' : ''}`}
-                className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-sm shadow-sm ring-1 ${r.mine ? 'bg-brand-50 ring-brand-600/40 dark:bg-brand-800/40' : 'bg-white ring-slate-900/10 dark:bg-ink-700 dark:ring-white/10'}`}
-              >
-                <span>{r.emoji}</span>
-                {r.count > 1 && <span className="text-xs text-slate-600 dark:text-slate-300">{r.count}</span>}
-              </button>
-            ))}
-          </div>
-        )}
+        <Reactions list={m.reactions} react={(emoji, on) => onReact(m, emoji, on)} />
       </div>
     </div>
   )

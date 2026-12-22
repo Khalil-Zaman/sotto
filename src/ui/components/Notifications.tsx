@@ -42,7 +42,7 @@ const KEY = 'sotto.notifications-later'
 const later = 3 * 86400_000
 
 /** Offered while they're off and there is a chat to hear about. "Not now" means a few days. */
-export function NotificationPrompt() {
+export function NotificationPrompt({ compact }: { compact?: boolean }) {
   const { state, busy, failed, set } = useNotifications()
   const [asked, setAsked] = useState(() => Number(localStorage.getItem(KEY)) + later > Date.now())
   if (asked || (state !== 'off' && state !== 'install')) return null
@@ -50,6 +50,13 @@ export function NotificationPrompt() {
     localStorage.setItem(KEY, String(Date.now()))
     setAsked(true)
   }
+  if (compact) return (
+    <div role="group" aria-label="Notifications" className="flex items-center gap-2 border-b border-slate-900/5 bg-amber-50 py-1 pr-1 pl-4 text-sm text-amber-900 dark:border-white/5 dark:bg-ink-700 dark:text-amber-100">
+      <span className="min-w-0 flex-1">{failed ? 'Couldn’t turn on. Try again.' : state === 'install' ? 'For notifications, add Sotto to your Home Screen.' : 'Notifications are off'}</span>
+      {state === 'off' && <button type="button" className="min-h-10 px-2 font-semibold underline" disabled={busy} onClick={() => set(true)}>{busy ? 'Turning on…' : 'Turn on'}</button>}
+      <button type="button" aria-label="Not now" className="min-h-10 min-w-10 font-semibold" onClick={dismiss}>✕</button>
+    </div>
+  )
   return (
     <div className="m-3 rounded-2xl bg-white p-4 text-sm text-slate-700 shadow-sm dark:bg-ink-800 dark:text-slate-200">
       <p className="mb-1 text-base font-semibold text-slate-900 dark:text-white">Notifications are off</p>

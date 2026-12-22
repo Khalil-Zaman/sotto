@@ -36,6 +36,7 @@ export class Mailbox {
   private timer?: ReturnType<typeof setTimeout>
   private running = false
   private again = false
+  private urgent = false
   // Packets live at most a week, so nothing older is worth asking for.
   private links: Link[] = relays.map(url => ({ url, since: Math.floor((Date.now() - week) / 1000) - 86400, failed: 0, retry: 0 }))
   private rotation = 0
@@ -74,7 +75,11 @@ export class Mailbox {
 
   /** The app is closing: upload what was just written now, while there is still time. */
   hurry() {
-    if (this.running || this.cancel.signal.aborted || this.lastScan === this.engine.getRoom().seq) return
+    if (this.cancel.signal.aborted || this.lastScan === this.engine.getRoom().seq) return
+    if (this.running) {
+      this.again = this.urgent = true
+      return
+    }
     clearTimeout(this.timer)
     void this.run()
   }
@@ -90,8 +95,8 @@ export class Mailbox {
       this.hooks.checked?.()
       if (!this.cancel.signal.aborted) {
         this.notify()
-        this.timer = setTimeout(() => void this.run(), this.again ? 200 : 30000)
-        this.again = false
+        this.timer = setTimeout(() => void this.run(), this.urgent ? 0 : this.again ? 200 : 30000)
+        this.again = this.urgent = false
       }
     }
   }

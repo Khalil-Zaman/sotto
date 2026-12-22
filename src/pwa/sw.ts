@@ -51,7 +51,7 @@ self.addEventListener('push', (e) => {
     let notice: Awaited<ReturnType<typeof read>>
     try { raw = e.data?.json(); notice = await read(raw) } catch { /* shown as generic below */ }
     if ((raw as { test?: unknown } | undefined)?.test === true)
-      return self.registration.showNotification('Sotto', { body: 'Notifications are working.', tag: 'test', icon: 'icon-192.png' })
+      return self.registration.showNotification('Sotto', { body: 'Notifications are working.', tag: 'test', renotify: true, icon: 'icon-192.png' } as NotificationOptions)
     // Safari withdraws permission if a push shows nothing, so only others may stay
     // quiet. Installed iPhone apps don't say "Safari", only the engine's name.
     const apple = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Android/.test(navigator.userAgent)

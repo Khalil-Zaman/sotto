@@ -67,8 +67,11 @@ function Play({ game }: { game: SoloGame }) {
     const next = { ...s, moves: [...s.moves, text] }
     return soloRound(next) ? next : s
   })
-  const again = () => setSolo(s => fresh(game, s.level, over && !isCardRound(round) ? !s.botStarts : s.botStarts))
   const [confirm, setConfirm] = useState(false)
+  const again = () => {
+    setConfirm(false)
+    setSolo(s => fresh(game, s.level, over && !isCardRound(round) ? !s.botStarts : s.botStarts))
+  }
   return (
     <>
       <div role="radiogroup" aria-label="Difficulty" className="mb-4 flex rounded-xl bg-slate-200 p-1 dark:bg-ink-700">
@@ -100,7 +103,7 @@ function Play({ game }: { game: SoloGame }) {
             <span className="text-sm">Give up this game?</span>
             <span className="flex gap-2">
               <Button variant="secondary" onClick={() => setConfirm(false)}>Keep playing</Button>
-              <Button onClick={() => { setConfirm(false); again() }}>New game</Button>
+              <Button onClick={again}>New game</Button>
             </span>
           </div>
         ) : <Button variant="secondary" className="w-full" onClick={() => setConfirm(true)}>New game</Button>}

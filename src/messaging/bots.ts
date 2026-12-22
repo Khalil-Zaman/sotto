@@ -185,8 +185,9 @@ export function chessBot(texts: string[], level: Level, random: Random = Math.ra
   }
   const gain = (m: Move) => (m.captured ? worth[m.captured]! * 10 - worth[m.piece]! : 0) + (m.promotion ? 9000 : 0)
   let out = false
+  let timed = false // the first look always finishes, however slow the phone
   const search = (depth: number, alpha: number, beta: number): number => {
-    if (out || (out = Date.now() > stop)) return 0
+    if (out || (out = timed && Date.now() > stop)) return 0
     const quiet = depth <= 0
     if (quiet) {
       alpha = Math.max(alpha, value())
@@ -208,6 +209,7 @@ export function chessBot(texts: string[], level: Level, random: Random = Math.ra
   // Look deeper while there is time, and keep the last level that finished.
   let ranked = moves.map(m => ({ m, s: gain(m) + random() }))
   for (let depth = 0; depth <= { Easy: 0, Medium: 1, Hard: 3 }[level]; depth++) {
+    timed = depth > 0
     ranked.sort((a, b) => b.s - a.s)
     const next: typeof ranked = []
     let alpha = -Infinity

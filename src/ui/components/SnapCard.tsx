@@ -9,8 +9,9 @@ export const inline = (s: Snap) => !s.to && (s.mode === 'keep' || s.mode === 'da
 const extra: Partial<Record<Snap['mode'], string>> = { once: ' · one look', ten: ' · 10 seconds', story: ' · story' }
 
 /** A photo, video, voice note or creative game in its place in the conversation. */
-export function SnapCard({ snap: s, self, name, showName, over, open }: {
+export function SnapCard({ snap: s, self, name, showName, over, open, onReact }: {
   snap: Snap; self: string; name: (pub: string) => string; showName: boolean; over: boolean; open: () => void
+  onReact: (emoji: string, on: boolean) => void
 }) {
   const mine = s.from === self
   const gone = !mine && limited(s.mode) && s.opened.includes(self)
@@ -24,7 +25,7 @@ export function SnapCard({ snap: s, self, name, showName, over, open }: {
     (label === 'Voice note' ? 'Tap to listen' : 'Tap to view') + (extra[s.mode] ?? '')
   const src = useThumbnail(s)
   return (
-    <div className={`mb-2 flex ${mine ? 'justify-end' : 'justify-start'}`} data-testid="snap">
+    <div className={`mb-2 flex flex-col ${mine ? 'items-end' : 'items-start'}`} data-testid="snap">
       <button type="button" disabled={gone} onClick={open}
         aria-label={`${name(s.from)}${s.to ? ' → ' + name(s.to) : ''} · ${label}${src ? '' : ' · ' + detail}`}
         className={`max-w-[85%] rounded-2xl text-left shadow-sm transition active:brightness-95 sm:max-w-[70%] ${src ? 'p-1' : 'px-3 py-2'} ${
@@ -46,6 +47,27 @@ export function SnapCard({ snap: s, self, name, showName, over, open }: {
           </span>
         )}
       </button>
+      <Reactions list={s.reactions} react={onReact} />
+    </div>
+  )
+}
+
+export function Reactions({ list, react }: { list: Snap['reactions']; react: (emoji: string, on: boolean) => void }) {
+  if (!list.length) return null
+  return (
+    <div className="-mt-1 flex flex-wrap gap-1 px-1">
+      {list.map((r) => (
+        <button
+          key={r.emoji}
+          type="button"
+          onClick={() => react(r.emoji, !r.mine)}
+          aria-label={`${r.emoji} ${r.count}${r.mine ? ', including you' : ''}`}
+          className={`relative inline-flex h-7 items-center gap-1 rounded-full px-2 text-sm shadow-sm ring-1 ${r.mine ? 'bg-brand-50 ring-brand-600/40 dark:bg-brand-800/40' : 'bg-white ring-slate-900/10 dark:bg-ink-700 dark:ring-white/10'}`}
+        >
+          <span>{r.emoji}</span>
+          {r.count > 1 && <span className="text-xs text-slate-600 dark:text-slate-300">{r.count}</span>}
+        </button>
+      ))}
     </div>
   )
 }

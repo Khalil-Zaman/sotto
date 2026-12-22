@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boardBot, botMove, cardBot } from './bots'
+import { boardBot, botMove, cardBot, chessBot } from './bots'
 import { cardKinds, deal } from './cards'
 import { gameOver, isCardRound, replay, invitation, type Round } from './games'
 import { isSolo, soloRound, you, type Level, type Solo, type SoloGame } from './solo'
@@ -64,6 +64,7 @@ describe('computer players', () => {
     const mate = start('chess', 'Hard', 'a', false)
     mate.moves = ['🎲 Chess f2–f3', '🎲 Chess e7–e5', '🎲 Chess g2–g4']
     expect(botMove(mate, seeded(1))).toBe('🎲 Chess d8–h4')
+    expect(chessBot(mate.moves, 'Hard', seeded(1), -1)).toBe('🎲 Chess d8–h4') // no time left at all
     const s = { ...mate, moves: ['🎲 Chess e2–e4', '🎲 Chess d7–d5', '🎲 Chess e4–d5', '🎲 Chess d8–d5', '🎲 Chess b1–c3'] }
     expect(botMove(s, seeded(1))).toMatch(/Chess d5–/)
   })

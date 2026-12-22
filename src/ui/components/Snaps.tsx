@@ -176,8 +176,15 @@ function Viewer({ snap: s, room, engine, self, name, select, next, back: leave }
   const started = useRef(false)
   useEffect(() => {
     if (!openable || started.current) return
-    started.current = true
-    void open()
+    // Never use up a one-time snap while nobody is looking.
+    const go = () => {
+      if (document.hidden || started.current) return
+      started.current = true
+      void open()
+    }
+    go()
+    document.addEventListener('visibilitychange', go)
+    return () => document.removeEventListener('visibilitychange', go)
   }, [openable])
   useEffect(() => {
     if (!visible || !one) return
