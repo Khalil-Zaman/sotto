@@ -19,6 +19,7 @@ export async function person(browser: Browser, name: string, { offline = false }
   await setName(page, name)
   if (!offline) {
     await page.goto('./#/settings')
+    await page.getByText('Advanced', { exact: true }).click()
     await page.getByText('Offline delivery', { exact: true }).click()
     await expect(page.getByRole('switch', { name: /Offline delivery/ })).not.toBeChecked()
     await page.goto('./#/')
@@ -38,9 +39,9 @@ export async function setName(page: Page, name: string) {
 
 /** Create a chat and return its invite link. */
 export async function createChat(page: Page, title = ''): Promise<string> {
-  const start = page.getByRole('button', { name: /Start a room|New room/ }).first()
+  const start = page.getByRole('button', { name: /Start a chat|New chat/ }).first()
   await start.click()
-  if (title) await page.getByLabel(/Room name/).fill(title)
+  if (title) await page.getByLabel(/Chat name/).fill(title)
   await page.getByRole('button', { name: 'Create and get invite link' }).click()
   const link = (await page.getByTestId('invite-link').textContent())!.trim()
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()

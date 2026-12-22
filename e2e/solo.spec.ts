@@ -51,7 +51,7 @@ test('asks for a name before joining, and the invite still works after a reload'
 
 test('someone with a made-up name in a chat is asked for theirs', async ({ browser }) => {
   const a = await person(browser, 'Golden Owl')
-  await a.page.getByRole('button', { name: 'Start a room' }).click()
+  await a.page.getByRole('button', { name: 'Start a chat' }).click()
   await a.page.getByRole('button', { name: 'Create and get invite link' }).click()
   await a.page.getByLabel('What’s your name?').fill('Omar')
   await a.page.getByRole('button', { name: 'Continue' }).click()

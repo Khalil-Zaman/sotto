@@ -6,7 +6,7 @@ import { isSolo, levels, soloName, soloRound, you, type Level, type Solo, type S
 import { BackIcon } from '../components/icons'
 import { CardTable } from '../components/CardTable'
 import { Board, Piece } from '../components/Games'
-import { GameRow } from '../components/GameRow'
+import { GameTile } from '../components/GameTile'
 import { StrategyBoard } from '../components/StrategyBoard'
 import { Button, IconButton, TopBar } from '../components/common'
 import { goBack, navigate } from '../router'
@@ -34,12 +34,12 @@ export function SoloScreen({ game }: { game?: SoloGame }) {
       </TopBar>
       <main className="pl-safe pr-safe pb-safe flex-1 overflow-y-auto">
         <div className={`mx-auto px-3 py-4 ${game ? 'max-w-2xl' : 'max-w-md'}`}>
-          {game ? <Play game={game} /> : list.map(g => {
+          {game ? <Play game={game} /> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{list.map(g => {
             const saved = load(g)
             const round = saved?.moves.length ? soloRound(saved) : undefined
-            return <GameRow key={g} solo game={g} action={round && !gameOver(round) ? 'Continue' : 'Play'}
+            return <GameTile key={g} solo game={g} note={round && !gameOver(round) ? 'Continue' : undefined}
               onClick={() => navigate({ name: 'solo', game: g })} />
-          })}
+          })}</div>}
         </div>
       </main>
     </div>

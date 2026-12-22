@@ -81,6 +81,8 @@ test('a closed app gets a notification with the message, and its chat has the me
   await worker.evaluate(() => {
     const shown: unknown[] = []
     Object.assign(globalThis, { shown })
+    // Headless Chromium also crashes the worker on this; real browsers don't.
+    Object.defineProperty(navigator, 'setAppBadge', { value: async () => { Object.assign(globalThis, { badged: true }) } })
     ServiceWorkerRegistration.prototype.showNotification = async (title, options) => { shown.push({ title, ...options }) }
   })
   const cdp = await b.context.newCDPSession(b.page)
@@ -92,6 +94,7 @@ test('a closed app gets a notification with the message, and its chat has the me
   await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(baseURL!).origin, registrationId: await registration, data })
   const shown = () => worker.evaluate(() => (globalThis as unknown as { shown: { title: string; body: string; tag: string }[] }).shown)
   await expect.poll(shown).toMatchObject([{ title: 'Alice', body: 'Dinner at 8?' }])
+  await expect.poll(() => worker.evaluate(() => (globalThis as unknown as { badged?: boolean }).badged)).toBe(true)
 
   // Opening that chat finds the message.
   await a.context.close()

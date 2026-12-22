@@ -6,7 +6,7 @@ import { formatTime } from '../format'
 /** Shown in the chat like any photo, so nobody has to open it to see it. */
 export const inline = (s: Snap) => !s.to && (s.mode === 'keep' || s.mode === 'day') && s.mime.startsWith('image')
 
-const extra: Partial<Record<Snap['mode'], string>> = { once: ' · one look', ten: ' · 10 seconds', story: ' · story' }
+const extra: Partial<Record<Snap['mode'], string>> = { once: ' · view once', ten: ' · 10 seconds', story: ' · story' }
 
 /** A photo, video, voice note or creative game in its place in the conversation. */
 export function SnapCard({ snap: s, self, name, showName, over, open, onReact }: {
@@ -72,7 +72,7 @@ export function Reactions({ list, react }: { list: Snap['reactions']; react: (em
   )
 }
 
-function useThumbnail(s: Snap) {
+export function useThumbnail(s: Snap) {
   const blob = useMemo(() => {
     if (!inline(s) || s.data.length < s.parts.length) return
     try { return new Blob(decodeMedia(s).map(bufferSource), { type: s.mime }) } catch { return }

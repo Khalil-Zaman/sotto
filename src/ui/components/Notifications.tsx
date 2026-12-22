@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { notificationsLater } from '../../app/controller'
 import { useController, useSnapshot } from '../context'
 import { Button, Section, Toggle } from './common'
 
@@ -38,16 +39,13 @@ export function NotificationSettings() {
   )
 }
 
-const KEY = 'sotto.notifications-later'
-const later = 3 * 86400_000
-
-/** Offered while they're off and there is a chat to hear about. "Not now" means a few days. */
+/** Offered while they're off and there is a chat to hear about. */
 export function NotificationPrompt({ compact }: { compact?: boolean }) {
   const { state, busy, failed, set } = useNotifications()
-  const [asked, setAsked] = useState(() => Number(localStorage.getItem(KEY)) + later > Date.now())
+  const [asked, setAsked] = useState(notificationsLater.get)
   if (asked || (state !== 'off' && state !== 'install')) return null
   const dismiss = () => {
-    localStorage.setItem(KEY, String(Date.now()))
+    notificationsLater.set()
     setAsked(true)
   }
   if (compact) return (

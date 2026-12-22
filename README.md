@@ -2,15 +2,16 @@
 
 *From* sotto voce, *Italian for "in a low voice": words meant only for the people beside you.*
 
-**Instant private rooms for small groups.** Share a link for a weekend trip, an event, a meetup or a
-quick collaboration. Chat, share snaps and play without exchanging phone numbers or email addresses. No account needed.
+**Your people, all in one place.** Chat, play games and share photos with family and friends. Send one
+link and they're in: no sign-up, phone number or email address. Messages are end-to-end encrypted.
 
-For a short-lived conversation, delete your local copy when you're done. Rooms don't expire automatically.
-Other members keep their copies, and anyone with the link can join and sync the available history.
+A red dot shows what's waiting: a new snap, or your turn in a game.
+
+Chats don't expire automatically. If you delete yours, other members keep their copies, and anyone with the link can join and sync the available history.
 
 ### Your identity and device
 
-Settings shows which device holds your identity key. Existing users keep their safety
+**Settings → Advanced** shows which device holds your identity key. Existing users keep their safety
 codes and room membership. Chat details shows which members have confirmed device
 compatibility. If someone hasn't confirmed yet, you can still chat as usual.
 Simultaneous use of one identity on multiple devices isn't available yet.
@@ -21,7 +22,7 @@ If your chats already appear in the installed app, continue there. Otherwise, **
 an invite in the empty app**, move the browser identity so the room still sees the same person.
 
 1. In the installed app, tap **Bring chats from browser** and copy the pairing code.
-2. In the original browser, open **Settings → Move chats to installed app**. Paste the code,
+2. In the original browser, open **Settings → Advanced → Move chats to installed app**. Paste the code,
    tap **Pause browser and prepare file** and save the encrypted file to local storage.
 3. Back in the installed app, choose that file and tap **Import chats** within 30 minutes.
    Check your chats and safety code, delete the file and leave the browser paused.
@@ -43,7 +44,8 @@ add stickers and a caption, record a voice note (30 seconds) or capture a short 
 The media limit is about 1 MB. Camera capture and supported audio/video formats depend on the device.
 Use **Reply** on a chat message, then tap the camera to attach a photo reply.
 
-Snaps appear in the chat. Choose everyone or one person under **Who can see it**. A direct snap needs that person's
+Snaps appear in the chat. They go to everyone and stay in the chat, unless you pick
+one person or your story under **To**. A direct snap needs that person's
 updated device to have published its inbox key. The media and caption receive an extra, forward-secret
 layer of encryption. The app rotates inbox keys daily and removes old keys after eight days.
 If the recipient has been away for about a week, Sotto may ask you to wait for a fresh inbox key.
@@ -52,11 +54,9 @@ the unsent draft. Other members can relay them and see who sent what kind of sna
 and reactions. Only the sender learns when a private snap is opened. Check safety codes in room
 details before choosing a device.
 
-**One look** allows a single opening per recipient. **10 seconds** also closes the viewer after
-ten seconds. Both expire after 24 hours. **24 hours** allows repeat views until expiry. **Keep in chat** shows the photo in the chat and
-follows normal room history retention and is available only for the whole room. Selecting a private
-recipient changes Keep in chat to 24 hours. Previously saved private snaps that use rotating keys can only
-be viewed while the relevant keys are still available. **Story** shares a moment with the whole room for 24 hours.
+**View once** allows a single opening per recipient, within 24 hours. A snap for one person
+disappears after 24 hours. Previously saved private snaps that use rotating keys can only
+be viewed while the relevant keys are still available. A **story** is shared with everyone for 24 hours.
 Opening a snap publishes an opening receipt even if chat read receipts are disabled. For a room
 snap the whole room sees it. For a private snap only the sender does.
 

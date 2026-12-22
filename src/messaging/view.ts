@@ -235,7 +235,7 @@ export function buildRoomView(
   const title =
     explicit ||
     room.inviteTitle ||
-    (otherNames.length ? otherNames.join(', ') : room.inviterName ? `Chat with ${room.inviterName}` : 'New room')
+    (otherNames.length ? otherNames.join(', ') : room.inviterName ? `Chat with ${room.inviterName}` : 'New chat')
 
   const view: RoomView = { id: room.id, title, hasExplicitTitle: Boolean(explicit), members,
     knownSigners: new Set(events.map(e => e.from)), messages: timeline, gameLog, unread, ...games, ...media }

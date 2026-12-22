@@ -5,7 +5,7 @@ import { deviceCompatibility } from '../../messaging/compatibility'
 import { LIMITS } from '../../protocol/schema'
 import { useController, useSnapshot } from '../context'
 import { goBack, navigate } from '../router'
-import { Avatar, Button, IconButton, Section, Sheet, TopBar } from '../components/common'
+import { Advanced, Avatar, Button, IconButton, Section, Sheet, TopBar } from '../components/common'
 import { BackIcon, ShareIcon, ShieldIcon, TrashIcon } from '../components/icons'
 import { InviteSheet } from '../components/sheets'
 
@@ -53,57 +53,6 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
       </TopBar>
       <main className="pl-safe pr-safe pb-safe flex-1 overflow-y-auto">
         <div className="mx-auto max-w-xl px-4 py-5">
-          {provider && <Section title="Offline delivery">
-            <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
-              <p>{controller.offlineDelivery(roomId)
-                ? 'Messages reach people even when you’re not online together. Encrypted copies wait on outside relays for up to 7 days.'
-                : 'Off. Your messages arrive only when someone who has them is online at the same time as the recipient.'}</p>
-              {!media.length && <p>Photos, videos and voice notes still need you online together.</p>}
-              <p>{media.length ? 'Relays and media servers can’t read or view anything.' : 'Relays can’t read messages.'} They see IP addresses, sizes and timing, and may keep copies longer.</p>
-              <p className="break-all text-xs">{destinations}</p>
-              {status && <p role="status" className="font-medium">{status}</p>}
-              {failed && <p role="alert">Couldn’t save this setting.</p>}
-              <Button disabled={saving} variant={controller.offlineDelivery(roomId) ? 'secondary' : 'primary'} onClick={() => {
-                setSaving(true)
-                setFailed(false)
-                void controller.toggleMailbox(roomId).catch(() => setFailed(true)).finally(() => setSaving(false))
-              }}>{controller.offlineDelivery(roomId) ? 'Turn off for this chat' : 'Turn on for this chat'}</Button>
-            </div>
-          </Section>}
-          <Section title="Name">
-            {editing ? (
-              <form
-                className="flex gap-2 py-2"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void engine?.setTitle(title).then(() => setEditing(false))
-                }}
-              >
-                <input
-                  autoFocus
-                  aria-label="Chat name"
-                  value={title}
-                  maxLength={LIMITS.roomTitleChars}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-base outline-none focus:border-brand-600 dark:border-white/10 dark:bg-ink-900 dark:text-white"
-                />
-                <Button type="submit">Save</Button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="flex min-h-12 w-full items-center justify-between py-2 text-left"
-                onClick={() => {
-                  setTitle(room.hasExplicitTitle ? room.title : '')
-                  setEditing(true)
-                }}
-              >
-                <span className="text-[16px] font-medium text-slate-900 dark:text-white">{room.title}</span>
-                <span className="text-sm font-semibold text-brand-700 dark:text-brand-500">Rename</span>
-              </button>
-            )}
-          </Section>
-
           <Section title={`Members · ${room.members.length}`}>
             <ul className="divide-y divide-slate-900/5 dark:divide-white/5">
               {room.members.map((m) => (
@@ -151,6 +100,58 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
             </div>
           </Section>
 
+          <Section title="Chat name">
+            {editing ? (
+              <form
+                className="flex gap-2 py-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void engine?.setTitle(title).then(() => setEditing(false))
+                }}
+              >
+                <input
+                  autoFocus
+                  aria-label="Chat name"
+                  value={title}
+                  maxLength={LIMITS.roomTitleChars}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-base outline-none focus:border-brand-600 dark:border-white/10 dark:bg-ink-900 dark:text-white"
+                />
+                <Button type="submit">Save</Button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="flex min-h-12 w-full items-center justify-between py-2 text-left"
+                onClick={() => {
+                  setTitle(room.hasExplicitTitle ? room.title : '')
+                  setEditing(true)
+                }}
+              >
+                <span className="text-[16px] font-medium text-slate-900 dark:text-white">{room.title}</span>
+                <span className="text-sm font-semibold text-brand-700 dark:text-brand-500">Rename</span>
+              </button>
+            )}
+          </Section>
+
+          <Advanced>
+          {provider && <Section title="Offline delivery">
+            <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
+              <p>{controller.offlineDelivery(roomId)
+                ? 'Messages reach people even when you’re not online together. Encrypted copies wait on outside relays for up to 7 days.'
+                : 'Off. Your messages arrive only when someone who has them is online at the same time as the recipient.'}</p>
+              {!media.length && <p>Photos, videos and voice notes still need you online together.</p>}
+              <p>{media.length ? 'Relays and media servers can’t read or view anything.' : 'Relays can’t read messages.'} They see IP addresses, sizes and timing, and may keep copies longer.</p>
+              <p className="break-all text-xs">{destinations}</p>
+              {status && <p role="status" className="font-medium">{status}</p>}
+              {failed && <p role="alert">Couldn’t save this setting.</p>}
+              <Button disabled={saving} variant={controller.offlineDelivery(roomId) ? 'secondary' : 'primary'} onClick={() => {
+                setSaving(true)
+                setFailed(false)
+                void controller.toggleMailbox(roomId).catch(() => setFailed(true)).finally(() => setSaving(false))
+              }}>{controller.offlineDelivery(roomId) ? 'Turn off for this chat' : 'Turn on for this chat'}</Button>
+            </div>
+          </Section>}
           {compatibility && room.members.length > 1 && (
             <Section title="Device compatibility">
               <div className="space-y-2 py-3 text-sm text-slate-600 dark:text-slate-300">
@@ -185,6 +186,8 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
             </div>
           </Section>
 
+          </Advanced>
+
           <Button variant="secondary" className="w-full !text-red-600" onClick={() => setConfirmDelete(true)}>
             <TrashIcon size={18} /> Delete chat from this device
           </Button>
@@ -195,7 +198,7 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
       <Sheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete chat?">
         <p className="mb-5 text-[15px] text-slate-600 dark:text-slate-300">
           This removes the chat and its history from this device and stops relaying its messages. Other members
-          keep their copies. This device keeps the room ID, your public key and two counters so you can
+          keep their copies. This device keeps the chat ID, your public key and two counters so you can
           rejoin safely. The invite link lets you sync history again from other members.
         </p>
         <div className="flex gap-2">

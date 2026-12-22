@@ -90,7 +90,7 @@ test('offline queue survives an app restart and flushes when a peer arrives', as
 
   // restart the app
   await alice.page.reload()
-  await openChat(alice.page, /New room|Chat with/)
+  await openChat(alice.page, /sent while alone/)
   await expect(messages(alice.page).filter({ hasText: 'sent while alone' })).toBeVisible()
   await expect(alice.page.locator('[data-state="pending"]')).toBeVisible()
 
@@ -189,7 +189,7 @@ test('a deleted room can be rejoined and used before peers return', async ({ bro
   await a.page.getByRole('button', { name: 'Chat details' }).click()
   await a.page.getByRole('button', { name: /Delete chat from/ }).click()
   await a.page.getByRole('button', { name: 'Delete', exact: true }).click()
-  await expect(a.page.getByRole('button', { name: 'Start a room' })).toBeVisible()
+  await expect(a.page.getByRole('button', { name: 'Start a chat' })).toBeVisible()
   await a.page.reload()
   await openInvite(a, link)
   await send(a.page, 'second plan')

@@ -33,6 +33,7 @@ test('an existing signing key becomes the primary identity without changing the 
       }
     }))
     await p.reload()
+    await p.getByText('Advanced', { exact: true }).click()
     await expect(p.getByText('Primary device', { exact: true })).toBeVisible()
     await expect(code).toHaveText(before)
     await openChat(p, /Weekend/)
@@ -40,6 +41,7 @@ test('an existing signing key becomes the primary identity without changing the 
     await expect(messages(alice.page)).toHaveText(['Before upgrade', 'After upgrade'])
     for (const page of [p, alice.page]) {
       await page.getByRole('button', { name: 'Chat details' }).click()
+      await page.getByText('Advanced', { exact: true }).click()
       await expect(page.getByText('Members · 2')).toBeVisible()
       await expect(page.getByText(/Everyone in this chat has confirmed/)).toBeVisible()
     }

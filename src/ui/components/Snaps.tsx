@@ -5,21 +5,20 @@ import { readDrawing, type Drawing } from '../../messaging/drawing'
 import type { Mode } from '../../protocol/schema'
 import type { RoomEngine } from '../../messaging/engine'
 import type { RoomView } from '../../messaging/view'
-import { Avatar, Button, Sheet } from './common'
+import { Avatar, Button, Panel, Sheet } from './common'
 import { Thread } from './Thread'
 import { Clip, dailyPrompt, modeName, Studio } from './Studio'
-import { inline } from './SnapCard'
+import { inline, useThumbnail } from './SnapCard'
 import { formatListTime } from '../format'
 
 const visibility = (s: Snap) => s.to && s.mode === 'keep' && s.enc === 3
   ? 'Private · available until keys expire' : modeName[s.mode]
 
-export type SnapPage = { list: true } | { create: Mode; replyTo?: string; recipient?: string } | { id: string; list?: boolean }
+export type SnapPage = { list: true } | { create: Mode; replyTo?: string; recipient?: string } | { id: string }
 
 export function Snaps({ room, engine, page, select }: {
   room: RoomView; engine: RoomEngine; page: SnapPage; select: (v: SnapPage | null) => void
 }) {
-  const close = useCallback(() => select(null), [select])
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
@@ -32,63 +31,85 @@ export function Snaps({ room, engine, page, select }: {
   const stories = live.filter(s => s.mode === 'story')
   const feed = live.filter(s => !challenge(s.mode) && s.mode !== 'story').reverse()
   const consumed = (s: Snap) => s.from !== self && limited(s.mode) && s.opened.includes(self)
-  const title = 'create' in page ? challenge(page.create) ? modeName[page.create] : page.create === 'story' ? 'Add to story' : 'New snap' :
-    current ? name(current.from) + ' · ' + visibility(current) : 'Snaps'
+  const [editing, setEditing] = useState(false)
+  if (!('create' in page) && !('id' in page)) {
+    const waiting = feed.filter(s => s.from !== self && !s.opened.includes(self) && !inline(s))
+    const photos = feed.filter(inline)
+    const rest = feed.filter(s => !waiting.includes(s) && !inline(s))
+    const row = (s: Snap) => (
+      <button key={s.id} disabled={consumed(s)} onClick={() => select({ id: s.id })}
+        className="mb-2 flex w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left shadow-sm disabled:opacity-60 dark:bg-ink-800">
+        <span className="text-2xl" aria-hidden>{consumed(s) ? '✓' : icons[mediaLabel(s)] ?? '📷'}</span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2 font-semibold">{waiting.includes(s) && <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-red-600" />}
+            <span className="truncate">{name(s.from)}{s.to && ` → ${name(s.to)}`} · {mediaLabel(s)}</span></span>
+          <span className="block truncate text-sm text-slate-600 dark:text-slate-300">{consumed(s) ? 'Opened' : waiting.includes(s) ? 'Tap to open' :
+            s.from === self ? s.opened.length ? 'Opened by ' + s.opened.map(name).join(', ') : s.queued || s.acked ? 'Not opened yet' : 'Waiting to send' : visibility(s)}</span>
+        </span>
+        <span className="text-xs text-slate-500">{formatListTime(s.ts)}</span>
+      </button>
+    )
+    return (
+      <Panel title="Snaps">
+        <Button className="mb-5 min-h-14 w-full text-lg" onClick={() => select({ create: 'keep' })}><span aria-hidden>📷</span> Send a snap</Button>
+        {waiting.length > 0 && <section className="mb-5"><h2 className="mb-2 text-lg font-bold">New</h2>{waiting.map(row)}</section>}
+        <h2 className="text-lg font-bold">Story</h2>
+        <p className="text-sm text-slate-600 dark:text-slate-300">Everyone sees it for 24 hours. Idea for today: {dailyPrompt().toLowerCase()}.</p>
+        <div className="mt-2 mb-5 flex gap-4 overflow-x-auto pb-1">
+          <button className="flex w-16 shrink-0 flex-col items-center gap-2 py-1 text-xs font-medium" aria-label="Add to story" onClick={() => select({ create: 'story' })}>
+            <span aria-hidden className="grid size-[52px] place-items-center rounded-full border-2 border-dashed border-brand-600 text-2xl text-brand-700 dark:text-brand-100">＋</span>Add
+          </button>
+          {stories.map((s, i) => {
+            const m = room.members.find(x => x.pub === s.from)
+            return <button key={s.id} className="flex w-16 shrink-0 flex-col items-center gap-2 py-1 text-xs"
+              aria-label={'Story ' + (i + 1) + ' by ' + name(s.from)} onClick={() => select({ id: s.id })}>
+              <span className={`rounded-full p-0.5 ring-2 ${s.from === self || s.opened.includes(self) ? 'ring-slate-400' : 'ring-red-600'}`}>
+                <Avatar size={48} emoji={m?.emoji ?? '📷'} color={m?.color ?? '#14b8a6'} />
+              </span><span className="w-full truncate">{name(s.from)}</span>
+            </button>
+          })}
+        </div>
+        {photos.length > 0 && <section className="mb-5">
+          <h2 className="mb-2 text-lg font-bold">Photos</h2>
+          <div className="grid grid-cols-3 gap-1 overflow-hidden rounded-2xl">
+            {photos.map(s => <Thumb key={s.id} snap={s} label={`${name(s.from)} · Photo`} open={() => select({ id: s.id })} />)}
+          </div>
+        </section>}
+        {rest.length > 0 && <section><h2 className="mb-2 text-lg font-bold">Earlier</h2>{rest.map(row)}</section>}
+        {!feed.length && !stories.length && <p className="py-4 text-center text-slate-600 dark:text-slate-300">Photos, videos and voice notes from this chat show up here.</p>}
+      </Panel>
+    )
+  }
+  const making = 'create' in page
+  const game = challenge(making ? page.create : current?.mode ?? 'keep')
+  const full = game || !making || editing
+  const title = making ? challenge(page.create) ? modeName[page.create] : page.replyTo ? 'Reply with a photo' : 'Send a snap' :
+    current ? name(current.from) : 'Snap'
+  const leave = () => select(null)
   return (
-    <Sheet full={'create' in page ? challenge(page.create) : !!current && challenge(current.mode)} open title={title} onClose={close}>
+    <Sheet full={full} dark={full && !game} open title={title} onClose={leave}>
       <div className="text-slate-900 dark:text-white">
-        {'create' in page ? (
-          <Studio key={page.create} room={room} recipient={page.recipient} initial={page.create} engine={engine} replyTo={page.replyTo}
+        {making ? (
+          <Studio key={page.create} room={room} recipient={page.recipient} initial={page.create} engine={engine} replyTo={page.replyTo} editing={setEditing}
             sent={(id, mode) => {
               const hunt = room.snaps.find(s => s.id === page.replyTo && s.mode === 'hunt')
               select(hunt ? { id: hunt.id } : challenge(mode) ? { id } : mode === 'story' ? { list: true } : null)
             }} />
-        ) : 'id' in page ? (
-          <>
-            {current ? <Viewer key={current.id} snap={current} room={room} engine={engine} self={self}
-              name={name} select={select} back={() => select(page.list ? { list: true } : null)} next={stories[stories.indexOf(current) + 1]} /> :
-              <p className="text-sm">Waiting for this snap. It may have expired.</p>}
-            <button className="mt-3 py-2 font-semibold text-brand-700 dark:text-brand-100" onClick={() => select({ list: true })}>All snaps</button>
-          </>
-        ) : (
-          <>
-            <Button className="w-full" onClick={() => select({ create: 'once' })}>📷 New snap</Button>
-            <h3 className="mt-5 font-semibold">Story <span className="font-normal text-slate-500 dark:text-slate-400">· gone after 24 hours</span></h3>
-            <div className="mt-2 flex gap-4 overflow-x-auto pb-1">
-              <button className="flex w-16 shrink-0 flex-col items-center gap-2 py-1 text-xs" aria-label="Add to story" onClick={() => select({ create: 'story' })}>
-                <span aria-hidden className="grid size-[52px] place-items-center rounded-full border-2 border-dashed border-brand-600 text-2xl text-brand-700 dark:text-brand-100">＋</span>Add
-              </button>
-              {stories.map((s, i) => {
-                const m = room.members.find(x => x.pub === s.from)
-                return <button key={s.id} className="flex w-16 shrink-0 flex-col items-center gap-2 py-1 text-xs"
-                  aria-label={'Story ' + (i + 1) + ' by ' + name(s.from)} onClick={() => select({ id: s.id, list: true })}>
-                  <span className={`rounded-full p-0.5 ring-2 ${s.opened.includes(self) ? 'ring-slate-400' : 'ring-brand-500'}`}>
-                    <Avatar size={48} emoji={m?.emoji ?? '📷'} color={m?.color ?? '#14b8a6'} />
-                  </span><span className="w-full truncate">{name(s.from)}</span>
-                </button>
-              })}
-            </div>
-            <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Need an idea? {dailyPrompt()}.</p>
-            {feed.length > 0 && <h3 className="mt-5 font-semibold">Sent and received</h3>}
-            {feed.map(s => (
-              <button key={s.id} disabled={consumed(s)} onClick={() => select({ id: s.id, list: true })}
-                className="flex w-full items-center gap-3 border-b border-slate-400/25 py-4 text-left disabled:opacity-60">
-                <span className="text-xl">{consumed(s) ? '✓' : mediaLabel(s) === 'Photo' ? '📷' : mediaLabel(s) === 'Video' ? '🎥' : '🎙️'}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold">{name(s.from)}{s.to && ` → ${name(s.to)}`} · {mediaLabel(s)}</span>
-                  <span className="text-sm">{consumed(s) ? 'Opened' : visibility(s)}
-                    {s.replyTo && ' · Reply'}{s.from === self && (s.queued ? ' · Queued' : !s.acked && ' · Waiting to send')}
-                    {s.from === self && s.opened.length > 0 && ' · Opened by ' + s.opened.map(name).join(', ')}
-                  </span>
-                </span>
-                <span className="text-xs">{formatListTime(s.ts)}</span>
-              </button>
-            ))}
-          </>
-        )}
+        ) : current ? <Viewer key={current.id} snap={current} room={room} engine={engine} self={self}
+          name={name} select={select} back={leave} next={stories[stories.indexOf(current) + 1]} /> :
+          <p className="text-sm">Waiting for this snap. It may have expired.</p>}
       </div>
     </Sheet>
   )
+}
+
+const icons: Record<string, string> = { Photo: '📷', Video: '🎥', 'Voice note': '🎙️' }
+
+function Thumb({ snap, label, open }: { snap: Snap; label: string; open: () => void }) {
+  const src = useThumbnail(snap)
+  return <button aria-label={label} onClick={open} className="aspect-square bg-slate-200 dark:bg-ink-700">
+    {src && <img src={src} alt="" className="h-full w-full object-cover" />}
+  </button>
 }
 
 function ScreenshotNote({ name }: { name: string }) {
@@ -220,6 +241,7 @@ function Viewer({ snap: s, room, engine, self, name, select, next, back: leave }
   return (
     <div className="space-y-3 text-sm">
       {original && <p className="truncate">Reply to {name(original.from)} · {original.text}</p>}
+      {!challenge(s.mode) && <p className="text-center text-slate-600 dark:text-slate-300">{visibility(s)}</p>}
       {s.mode === 'ten' && one && <p role="status">{remaining} seconds left</p>}
       {direct ? <><Clip blob={direct.blob} /><p className="break-words">{direct.caption}</p></> : <Content snap={shown} />}
       {one && <ScreenshotNote name={s.to ? name(s.from) : 'Everyone here'} />}
@@ -246,7 +268,7 @@ function Viewer({ snap: s, room, engine, self, name, select, next, back: leave }
             className="p-1 text-lg" onClick={() => void engine.react(s.id, emoji, !s.reactions.find(r => r.emoji === emoji)?.mine)}>
             {emoji} {s.reactions.find(r => r.emoji === emoji)?.count}
           </button>)}
-          <button className="font-semibold" onClick={() => select({ create: 'once', replyTo: s.id, recipient: s.to ? mine ? s.to : s.from : undefined })}>Photo reply</button>
+          <button className="font-semibold" onClick={() => select({ create: 'keep', replyTo: s.id, recipient: s.to ? mine ? s.to : s.from : undefined })}>Photo reply</button>
         </div>
         {s.mode === 'story' && next && <Button onClick={() => select({ id: next.id, list: true })}>Next story</Button>}
         {mine && !inline(s) && <p>{s.opened.length ? 'Opened by ' + s.opened.map(name).join(', ') : 'Not opened yet'}{s.to && ' · Only you can see this'}</p>}

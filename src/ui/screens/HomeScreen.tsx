@@ -1,6 +1,7 @@
 import { provider } from '../../app/mailConfig'
 import { useState } from 'react'
 import type { RoomView } from '../../messaging/view'
+import { alerts } from '../alerts'
 import { useSnapshot } from '../context'
 import { formatListTime } from '../format'
 import { navigate, requestInviteSheet } from '../router'
@@ -55,20 +56,21 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
             onClick={() => setNewOpen(true)}
             className="pointer-events-auto inline-flex h-14 items-center gap-2 rounded-2xl bg-brand-700 px-5 font-semibold text-white shadow-lg shadow-brand-900/20 transition hover:bg-brand-800 active:scale-95 dark:bg-brand-600"
           >
-            <PlusIcon size={22} /> New room
+            <PlusIcon size={22} /> New chat
           </button>
         </div>
       )}
 
-      <NewChatSheet
-        open={newOpen}
+      {/* Mounted afresh, so it starts empty without clearing anything already pasted. */}
+      {newOpen && <NewChatSheet
+        open
         onClose={() => setNewOpen(false)}
         onCreated={(roomId) => {
           setNewOpen(false)
           requestInviteSheet(roomId)
           navigate({ name: 'chat', roomId })
         }}
-      />
+      />}
     </div>
   )
 }
@@ -90,6 +92,7 @@ function ConversationRow({ room, pending }: { room: RoomView; pending: number })
   const others = room.members.filter((m) => !m.isSelf)
   const anyOnline = others.some((m) => m.online)
   const last = room.last
+  const waiting = alerts(room)
   const lastSender = last && !last.mine ? room.members.find((m) => m.pub === last.from) : undefined
   return (
     <li>
@@ -127,9 +130,11 @@ function ConversationRow({ room, pending }: { room: RoomView; pending: number })
                   : 'No messages yet. Share the invite link.'}
               </span>
             </span>
+            {waiting.games > 0 && <span className="shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">🎮 {waiting.turns ? 'Your turn' : 'New game'}</span>}
+            {waiting.snaps > 0 && <span className="shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">📷 New snap</span>}
             {room.unread > 0 && (
               <span
-                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-600 px-1.5 text-xs font-bold text-white"
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-bold text-white"
                 aria-label={`${room.unread} unread`}
               >
                 {room.unread > 99 ? '99+' : room.unread}
@@ -147,22 +152,22 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
   return (
     <div className="mx-auto flex max-w-sm flex-col items-center px-6 pt-16 pb-10 text-center">
       <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-3xl bg-brand-100 text-4xl dark:bg-brand-800/30">
-        🏕️
+        👋
       </div>
-      <h2 className="mb-2 text-2xl font-bold text-slate-900 dark:text-white">Instant private rooms for small groups</h2>
+      <h2 className="mb-2 text-2xl font-bold text-slate-900 dark:text-white">Your people, all in one place</h2>
       <p className="mb-8 text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
-        Share one link to chat, swap snaps and play together. Plan a trip or keep game night going
-        between meetups. No account, phone number or email needed.
+        Chat, play games and share photos with family and friends. Send them one link and they’re in.
+        No sign-up.
       </p>
       <Button onClick={onCreate} className="w-full">
-        <PlusIcon size={20} /> Start a room
+        <PlusIcon size={20} /> Start a chat
       </Button>
       <Button variant="secondary" className="mt-3 w-full" onClick={() => navigate({ name: 'solo' })}>Play a game on your own</Button>
       <div className="mt-3 w-full"><MoveChats /></div>
       <p className="mt-6 flex items-start gap-2 text-left text-xs text-slate-500 dark:text-slate-400">
         <LockIcon size={14} className="mt-0.5 shrink-0" />
         {provider
-          ? 'End-to-end encrypted. If someone is offline, encrypted copies wait on outside relays for up to 7 days. You can turn this off in Settings.'
+          ? 'Encrypted, so only people with the link can read it. Copies for people who are offline wait on outside relays for up to 7 days.'
           : 'Messages only travel when people are online. If everyone who has a message is offline, it waits until one of them opens the app.'}
       </p>
     </div>

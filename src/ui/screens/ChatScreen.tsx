@@ -1,11 +1,11 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SnapPage } from '../components/Snaps'
-import { challenge } from '../../messaging/media'
 import { snapOver } from '../../messaging/drawing'
 import { NotificationPrompt } from '../components/Notifications'
 import { EmojiPicker } from '../components/EmojiPicker'
-import { inline, Reactions, SnapCard } from '../components/SnapCard'
-import { gameStatus, myTurn, type RoomGame } from '../../messaging/games'
+import { alerts } from '../alerts'
+import { Reactions, SnapCard } from '../components/SnapCard'
+import { gameStatus, type RoomGame } from '../../messaging/games'
 import type { EngineStatus } from '../../messaging/engine'
 import type { MemberView, MessageView, RoomView } from '../../messaging/view'
 import { LIMITS } from '../../protocol/schema'
@@ -45,6 +45,31 @@ export function ChatScreen({ roomId }: { roomId: string }) {
 
   const [game, setGame] = useState<string | null>(null)
   const [page, setPage] = useState<SnapPage | null>(null)
+  // Closing a game or snap returns to the tab it was opened from.
+  const [tab, setTab] = useState<'chat' | 'games' | 'snaps'>('chat')
+  const show = useCallback((to: 'chat' | 'games' | 'snaps') => {
+    setTab(to)
+    setGame(to === 'games' ? '' : null)
+    setPage(to === 'snaps' ? { list: true } : null)
+  }, [])
+  const openGame = (id: string | null) => {
+    if (id === null) return show(tab)
+    if (!id) return show('games')
+    setPage(null)
+    setGame(id)
+  }
+  const openPage = (to: SnapPage | null) => {
+    if (!to) return show(tab)
+    if (!('create' in to) && !('id' in to)) return show('snaps')
+    setGame(null)
+    setPage(to)
+  }
+  // A tapped notification is about a message.
+  useEffect(() => {
+    const open = (e: Event) => { if ((e as CustomEvent).detail === roomId) show('chat') }
+    window.addEventListener('sotto-open', open)
+    return () => window.removeEventListener('sotto-open', open)
+  }, [roomId, show])
   const covered = game !== null || page !== null
   const engine = controller.engine(roomId)
   const membersByPub = useMemo(() => new Map(room?.members.map((m) => [m.pub, m]) ?? []), [room?.members])
@@ -79,10 +104,10 @@ export function ChatScreen({ roomId }: { roomId: string }) {
 
   const others = room.members.filter((m) => !m.isSelf)
   const { rounds, byMessage } = room
-  const self = engine.localDevice.person
-  const turns = [...rounds.values()].filter(r => myTurn(r, self)).length
-  const fresh = room.snaps.filter(s => !challenge(s.mode) && !inline(s) && s.from !== self && !s.opened.includes(self)).length
-  const viewSnap = (id: string) => { setGame(null); setPage({ id }) }
+  const waiting = alerts(room)
+  // Lists take the conversation's place. Games and photos open over it.
+  const listing = tab !== 'chat'
+  const viewSnap = (id: string) => openPage({ id })
 
   return (
     <div className="h-app flex flex-col bg-slate-50 dark:bg-ink-900">
@@ -108,25 +133,28 @@ export function ChatScreen({ roomId }: { roomId: string }) {
           <ShareIcon size={20} />
         </IconButton>
       </TopBar>
-      <nav aria-label="Room sections" className="room-nav">
-        <button aria-current={!covered ? 'page' : undefined} onClick={() => { setGame(null); setPage(null) }}>Chat</button>
-        <button aria-label="Games" aria-current={game !== null ? 'page' : undefined} onClick={() => setGame('')}>Games
-          {turns > 0 && <span title="Your turns">{turns}</span>}
+      <nav aria-label="Chat sections" className="room-nav">
+        <button aria-label="Chat" aria-describedby="new-chat" aria-current={tab === 'chat' ? 'page' : undefined} onClick={() => show('chat')}>Chat
+          {tab !== 'chat' && room.unread > 0 && <span id="new-chat" title="Unread">{room.unread}</span>}
         </button>
-        <button aria-label="Snaps" aria-current={page ? 'page' : undefined} onClick={() => setPage({ list: true })}>Snaps
-          {fresh > 0 && <span title="Unopened">{fresh}</span>}
+        <button aria-label="Games" aria-describedby="new-games" aria-current={tab === 'games' ? 'page' : undefined} onClick={() => show('games')}>Games
+          {waiting.games > 0 && <span id="new-games" title="Waiting for you">{waiting.games}</span>}
+        </button>
+        <button aria-label="Snaps" aria-describedby="new-snaps" aria-current={tab === 'snaps' ? 'page' : undefined} onClick={() => show('snaps')}>Snaps
+          {waiting.snaps > 0 && <span id="new-snaps" title="Unopened">{waiting.snaps}</span>}
         </button>
       </nav>
       <NotificationPrompt compact />
       {game !== null && (
         <Suspense fallback={<Spinner />}>
-          <Games room={room} engine={engine} rounds={rounds} active={game} select={setGame} view={viewSnap}
-            create={create => { setGame(null); setPage({ create }) }} />
+          <Games room={room} engine={engine} rounds={rounds} active={game} select={openGame} view={viewSnap}
+            create={create => openPage({ create })} />
         </Suspense>
       )}
       {page && <Suspense fallback={<Spinner />}>
-        <Snaps room={room} engine={engine} page={page} select={setPage} />
+        <Snaps room={room} engine={engine} page={page} select={openPage} />
       </Suspense>}
+      <div className={listing ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
       <MessageList
         gameMessages={byMessage}
         onSnap={viewSnap}
@@ -146,7 +174,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
       </p>}
       <Composer
         disabled={status?.recovering ?? false}
-        onCamera={() => { setPage({ create: 'once', replyTo: replyTo?.id }); setReplyTo(null) }}
+        onCamera={() => { setPage({ create: 'keep', replyTo: replyTo?.id }); setReplyTo(null) }}
         roomId={roomId}
         replyTo={replyTo}
         membersByPub={membersByPub}
@@ -157,6 +185,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
         }}
         onTyping={(on) => engine.setTyping(on)}
       />
+      </div>
 
       <MessageActions
         message={selected}
@@ -220,7 +249,7 @@ function EmptyChat({ room, status, onInvite }: { room: RoomView; status?: Engine
       </p>
       <p className="mb-5 text-sm text-slate-500 dark:text-slate-400">
         {alone
-          ? 'Share the invite link so others can join this room.'
+          ? 'Share the invite link so others can join.'
           : status?.online.length
             ? 'Messages are end-to-end encrypted.'
             : 'Nobody else is online right now. Check delivery info on a message for its status.'}

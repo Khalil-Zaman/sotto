@@ -27,7 +27,13 @@ import type { Profile, RoomRecord, SelfRecord, Settings, Store, StoredEvent } fr
 import type { Invite } from './invite'
 import { needsName, randomProfile } from './names'
 
-const notificationsOff = 'sotto.notifications-off'
+const notificationsKey = 'sotto.notifications' // 'on' or 'off', once chosen
+const laterKey = 'sotto.notifications-later'
+/** "Not now" means a few days. */
+export const notificationsLater = {
+  set: () => localStorage.setItem(laterKey, String(Date.now())),
+  get: () => Number(localStorage.getItem(laterKey)) + 3 * 86400_000 > Date.now(),
+}
 
 export type Phase = 'loading' | 'ready' | 'other-tab' | 'taken-over' | 'paused' | 'moved' | 'error'
 
@@ -431,10 +437,18 @@ export class AppController {
     return this.self?.push && Notification.permission === 'granted' ? 'on' : 'off'
   }
 
+  private enabling?: Promise<void>
+
   /** Must start from a tap: browsers ignore permission requests otherwise. */
-  async enableNotifications() {
-    localStorage.removeItem(notificationsOff)
-    if (await Notification.requestPermission() !== 'granted') {
+  enableNotifications() {
+    return this.enabling ??= this.askAndSubscribe().finally(() => { this.enabling = undefined })
+  }
+
+  private async askAndSubscribe() {
+    localStorage.setItem(notificationsKey, 'on')
+    const answer = await Notification.requestPermission()
+    if (answer !== 'granted') {
+      if (answer === 'default') notificationsLater.set() // closed without choosing
       this.publish()
       return
     }
@@ -446,7 +460,7 @@ export class AppController {
   }
 
   async disableNotifications() {
-    localStorage.setItem(notificationsOff, '1')
+    localStorage.setItem(notificationsKey, 'off')
     const registration = await navigator.serviceWorker.getRegistration()
     await (await registration?.pushManager.getSubscription())?.unsubscribe()
     await this.savePush(undefined)
@@ -457,8 +471,10 @@ export class AppController {
    * tap, so this runs from the first one once there is a chat to hear about.
    */
   defaultNotifications() {
-    if (this.snap.phase !== 'ready' || !this.engines.size || this.notifications() !== 'off' ||
-        localStorage.getItem(notificationsOff)) return
+    if (this.snap.phase !== 'ready' || !this.engines.size || this.notifications() !== 'off' || notificationsLater.get()) return
+    const chosen = localStorage.getItem(notificationsKey)
+    // Allowed but off, with nothing recorded: they turned them off before this was recorded.
+    if (chosen === 'off' || (!chosen && Notification.permission !== 'default')) return
     void this.enableNotifications().catch(() => undefined)
   }
 

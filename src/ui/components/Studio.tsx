@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RoomView } from '../../messaging/view'
 import type { RoomEngine } from '../../messaging/engine'
-import { challenge, limited, maxBytes, sendMedia } from '../../messaging/media'
+import { challenge, maxBytes, sendMedia } from '../../messaging/media'
 import { formats, type Mode, type Format } from '../../protocol/schema'
 import { wordClue, words } from '../../messaging/drawing'
 import { Button } from './common'
 import { EmojiPicker } from './EmojiPicker'
 
 export const modeName = {
-  once: 'One look', ten: '10 seconds', day: '24 hours', keep: 'Kept in chat', story: 'Story',
+  once: 'View once', ten: '10 seconds', day: '24 hours', keep: 'Kept in chat', story: 'Story',
   draw: 'Draw & Guess', caption: 'Caption This', hunt: 'Photo Hunt',
 }
 const colors = ['#132634', '#ffffff', '#ef476f', '#ffc43d', '#0d9488', '#6565ed']
@@ -16,30 +16,13 @@ const filters = ['none', 'grayscale(1)', 'sepia(.6)', 'saturate(1.8)']
 const prompts = ['A splash of red', 'Something tiny', 'A reflection', 'Your favourite corner', 'A surprising shadow', 'Something round', 'The view from here']
 export const dailyPrompt = () => prompts[Math.floor(Date.now() / 86400000) % prompts.length]!
 
-const explain = {
-  once: 'Can be opened once, then it’s gone.', ten: 'Can be opened once, for 10 seconds.', day: 'Disappears after 24 hours.',
-  keep: 'Stays in the chat like a normal photo.', story: 'Everyone can watch it in Snaps for 24 hours.',
-}
-
-function Choices({ label, value, options, pick }: {
-  label: string; value: string; options: (readonly [string, string])[]; pick: (value: string) => void
-}) {
-  return <div>
-    <p className="mb-1.5 font-semibold">{label}</p>
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
-      {options.map(([v, text]) => <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => pick(v)}
-        className="min-h-10 rounded-full border border-slate-400/50 px-3.5 font-medium aria-checked:border-brand-700 aria-checked:bg-brand-700 aria-checked:text-white">{text}</button>)}
-    </div>
-  </div>
-}
-
 const threeWords = () => {
   const left = [...words]
   return Array.from({ length: 3 }, () => left.splice(Math.floor(Math.random() * left.length), 1)[0]!)
 }
 
-export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
-  room: RoomView; recipient?: string; engine: RoomEngine; initial: Mode; replyTo?: string; sent: (id: string, mode: Mode) => void
+export function Studio({ engine, initial, replyTo, sent, room, recipient, editing }: {
+  room: RoomView; recipient?: string; editing?: (on: boolean) => void; engine: RoomEngine; initial: Mode; replyTo?: string; sent: (id: string, mode: Mode) => void
 }) {
   const [to, setTo] = useState(recipient ?? '')
   const entry = room.snaps.some(s => s.id === replyTo && s.mode === 'hunt')
@@ -68,6 +51,9 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
   const alive = useRef(true)
   const busy = recording || pending || progress !== null
   const game = challenge(initial)
+  const [tools, setTools] = useState(false)
+  const showing = ready && !recording
+  useEffect(() => editing?.(showing), [showing, editing])
   const others = room.members.filter(m => !m.isSelf)
 
   function repaint(f: number) {
@@ -210,25 +196,29 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
       </>}
       {draw && word && <p className="text-center text-lg">Draw <b>{word}</b></p>}
       <div className={draw && !word ? 'hidden' : 'space-y-3'}>
-      {!draw && !recording && <div className="grid grid-cols-2 gap-2">
-        {['Take photo', 'Choose photo'].map((label, i) => <label key={label} className={ready && !game ? 'studio-button' : 'studio-button studio-big'}>
-          {!(ready && !game) && <span aria-hidden className="text-3xl">{['📷', '🖼️'][i]}</span>}
-          {ready && !game ? ['Retake', 'Choose another'][i] : label}<input type="file" aria-label={label} accept="image/*" capture={i ? undefined : 'environment'} disabled={busy}
+      {!draw && !recording && (game || !ready) && <div className="grid grid-cols-2 gap-3">
+        {['Take photo', 'Choose photo'].map((label, i) => <label key={label} className="studio-button studio-big">
+          <span aria-hidden className="text-3xl">{['📷', '🖼️'][i]}</span>
+          {label}<input type="file" aria-label={label} accept="image/*" capture={i ? undefined : 'environment'} disabled={busy}
             className="sr-only" onChange={e => { void choose(e.target.files?.[0]); e.target.value = '' }} />
         </label>)}
-        {!game && !entry && !ready && <>
-          <button className="studio-button" disabled={busy} onClick={() => void record(true)}>🎥 Record video</button>
-          <button className="studio-button" disabled={busy} onClick={() => void record(false)}>🎙️ Voice note</button>
-        </>}
+        {!game && !entry && ['Record video', 'Voice note'].map((label, i) => <button key={label} className="studio-button studio-big" disabled={busy} onClick={() => void record(!i)}>
+          <span aria-hidden className="text-3xl">{['🎥', '🎙️'][i]}</span>{label}</button>)}
       </div>}
       <video ref={preview} muted autoPlay playsInline className={recording && preview.current?.srcObject ? 'w-full rounded-xl' : 'hidden'} />
       {recording && <p role="timer">Recording · {seconds}s</p>}
       {recording && <Button variant="danger" className="w-full" onClick={() => recorder.current?.stop()}>Stop recording</Button>}
       {clip && !recording && <Clip blob={clip} />}
-      <canvas ref={canvas} aria-label="Drawing canvas" className={ready && !clip && !recording ? `mx-auto block ${game ? 'max-h-[58dvh]' : 'max-h-[38dvh]'} max-w-full touch-none rounded-xl border border-slate-300 bg-white` : 'hidden'}
-        onPointerDown={e => ink(e, true)} onPointerMove={e => ink(e, false)}
+      <canvas ref={canvas} aria-label="Drawing canvas" className={ready && !clip && !recording ? `mx-auto block ${game ? 'max-h-[58dvh]' : tools ? 'max-h-[40dvh]' : 'max-h-[60dvh]'} max-w-full touch-none rounded-xl border border-slate-300 bg-white` : 'hidden'}
+        onPointerDown={e => { if (game || tools) ink(e, true) }} onPointerMove={e => ink(e, false)}
         onLostPointerCapture={() => { drawing.current = false }} />
-      {!clip && ready && !recording && <>
+      {showing && !game && <div className="flex justify-center gap-2">
+        {clip ? <button className="min-h-11 rounded-full px-4 font-semibold" disabled={busy} onClick={() => { setClip(undefined); setReady(false) }}>↺ Start again</button> : <>
+        <label className="flex min-h-11 cursor-pointer items-center rounded-full px-4 font-semibold focus-within:ring-2">🖼️ Change photo
+          <input type="file" accept="image/*" disabled={busy} className="sr-only" onChange={e => { void choose(e.target.files?.[0]); e.target.value = '' }} /></label>
+        <button className="min-h-11 rounded-full px-4 font-semibold aria-pressed:bg-white/20" aria-pressed={tools} onClick={() => { setTools(!tools); setStamp('') }}>✏️ {tools ? 'Done drawing' : 'Draw'}</button></>}
+      </div>}
+      {!clip && showing && (game || tools) && <>
         <div className="flex items-center justify-between gap-1">
           {colors.map(c => <button key={c} aria-label={'Ink ' + c} aria-pressed={color === c && !stamp}
             className="size-7 rounded-full border border-slate-300 aria-pressed:ring-2 aria-pressed:ring-brand-500 aria-pressed:ring-offset-2"
@@ -243,22 +233,31 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
         {stickers && <EmojiPicker className="h-44" pick={x => { setStamp(x); setStickers(false) }} />}
         <p className="text-xs">{draw ? 'No letters or numbers!' : stamp ? `Tap the picture to place ${stamp}` : 'Draw with your finger, or pick a sticker.'}</p>
       </>}
-      {ready && !recording && <>
-      {!draw && <input aria-label="Caption" placeholder={initial === 'hunt' ? 'What should everyone find?' : 'Add a caption'} className="room-input"
+      {showing && !draw && <input aria-label="Caption" placeholder={initial === 'hunt' ? 'What should everyone find?' : 'Add a caption'} className="room-input"
         value={caption} maxLength={240} onChange={e => setCaption(e.target.value)} />}
-      {!game && !entry && <>
-        {others.length > 1 && mode !== 'story' && !recipient && <Choices label="Who can see it" value={to} pick={v => {
-          setTo(v)
-          if (v && mode === 'keep') setMode('day')
-        }} options={[['', 'Everyone'], ...others.map(m => [m.pub, m.name + (m.nameClash ? ' · ' + m.pub.slice(0, 4) : '')] as const)]} />}
-        <Choices label="How long" value={mode} pick={v => setMode(v as Mode)}
-          options={[['once', 'One look'], ['ten', '10 seconds'], ['day', '24 hours'], ...(to ? [] : [['keep', 'Keep in chat'], ['story', 'Story']] as const)]} />
-      </>}
-      {!game && <p className="text-xs text-slate-600 dark:text-slate-300">{entry ? 'Everyone in the chat can see it.' : explain[mode as keyof typeof explain]}
-        {to && ' Others can tell you sent something, but can’t open it.'}{limited(mode) && ' Screenshots are still possible.'}</p>}
-      </>}
+      {showing && !game && !entry && <div className="flex items-stretch gap-2">
+        {!recipient && <label className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-xl bg-white/10 pl-3 font-semibold">To
+          <select aria-label="Send to" className="min-h-12 min-w-0 flex-1 rounded-xl bg-transparent pr-2 font-semibold [&>option]:text-black" value={mode === 'story' ? 'story' : to}
+            onChange={e => {
+              const v = e.target.value
+              const once = mode === 'once'
+              setTo(v === 'story' ? '' : v)
+              setMode(v === 'story' ? 'story' : once ? 'once' : v ? 'day' : 'keep')
+            }}>
+            <option value="">Everyone</option>
+            {others.length > 1 && others.map(m => <option key={m.pub} value={m.pub}>Only {m.name}{m.nameClash ? ' · ' + m.pub.slice(0, 4) : ''}</option>)}
+            <option value="story">Story, for 24 hours</option>
+          </select>
+        </label>}
+        {mode !== 'story' && <button role="switch" aria-checked={mode === 'once'} onClick={() => setMode(mode === 'once' ? to ? 'day' : 'keep' : 'once')}
+          className="flex min-h-12 items-center gap-2 rounded-xl bg-white/10 px-3 font-semibold aria-checked:bg-brand-600">
+          <span aria-hidden className="grid size-6 place-items-center rounded-full border-2 border-current text-xs font-bold">1</span>View once</button>}
+      </div>}
+      {showing && !game && (mode === 'once' || to) && <p className="text-center text-xs text-slate-300">
+        {mode === 'once' ? 'It can be opened once, then it’s gone. Screenshots are still possible.' : 'It disappears after 24 hours.'}
+        {to && ' Others can tell you sent something, but can’t open it.'}</p>}
       {error && <p role="alert" className="text-rose-600">{error}</p>}
-      {(ready || progress !== null) && !recording && <Button className="w-full" disabled={busy || !ready || (draw && !inked) || (initial === 'hunt' && !caption.trim())} onClick={() => void send()}>
+      {(ready || progress !== null) && !recording && <Button className="min-h-14 w-full text-lg" disabled={busy || !ready || (draw && !inked) || (initial === 'hunt' && !caption.trim())} onClick={() => void send()}>
         {progress !== null ? 'Sending ' + progress + '%' : draw ? 'Send drawing' : game ? 'Start challenge' : mode === 'story' ? 'Add to story' : to ? 'Send to ' + (room.members.find(m => m.pub === to)?.name ?? 'them') : 'Send to everyone'}
       </Button>}
       </div>
@@ -274,7 +273,7 @@ export function Clip({ blob }: { blob: Blob }) {
     return () => URL.revokeObjectURL(url)
   }, [blob])
   if (!src) return null
-  if (blob.type === 'image/jpeg') return <img className="mx-auto max-h-[52dvh] rounded-xl" alt="Room photo" src={src} />
+  if (blob.type === 'image/jpeg') return <img className="mx-auto max-h-[62dvh] rounded-xl" alt="Opened photo" src={src} />
   return blob.type.startsWith('audio') ? <audio controls className="w-full" src={src} /> :
     <video controls playsInline className="max-h-[48dvh] w-full rounded-xl" src={src} />
 }

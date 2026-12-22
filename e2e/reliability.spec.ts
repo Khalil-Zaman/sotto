@@ -11,6 +11,7 @@ test('a restored backup waits for the room, then sends as the same person', asyn
     await send(bob.page, 'From the old phone')
     await expect(messages(alice.page)).toHaveText(['From the old phone'])
     await bob.page.goto('./#/settings')
+    await bob.page.getByText('Advanced', { exact: true }).click()
     await bob.page.getByRole('button', { name: /^Back ?up/ }).click()
     await bob.page.getByRole('button', { name: 'Show backup text' }).click()
     const backup = await bob.page.getByRole('dialog').locator('textarea, pre, code').first()
@@ -20,6 +21,7 @@ test('a restored backup waits for the room, then sends as the same person', asyn
 
     const p = phone.page
     await p.goto('./#/settings')
+    await p.getByText('Advanced', { exact: true }).click()
     await p.getByRole('button', { name: 'Restore', exact: true }).click()
     await p.getByLabel('Backup text').fill(backup!)
     await p.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click()

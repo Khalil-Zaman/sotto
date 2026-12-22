@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useReducer, useState } from 'react'
 import { parseInviteHash } from '../app/invite'
 import { needsName } from '../app/names'
 import { isRoomId } from '../protocol/schema'
 import { applyUpdate, onUpdateReady } from '../pwa/register'
+import { alerts } from './alerts'
 import { useController, useSnapshot } from './context'
 import { navigate, useRoute } from './router'
 import { Button, Spinner } from './components/common'
@@ -51,6 +52,23 @@ export function App() {
     return () => window.removeEventListener('hashchange', handle)
   }, [snap.phase, controller, unnamed])
 
+  // The number on the app icon.
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  useEffect(() => {
+    window.addEventListener('sotto-seen', redraw)
+    return () => window.removeEventListener('sotto-seen', redraw)
+  }, [])
+  const waiting = snap.phase === 'ready' ? snap.rooms.reduce((n, room) => n + alerts(room).all, 0) :
+    snap.phase === 'paused' || snap.phase === 'moved' ? 0 : undefined
+  useEffect(() => {
+    if (waiting === undefined) return
+    // The service worker counts too while the app is away, so set it again on return.
+    const show = () => void navigator.setAppBadge?.(waiting).catch(() => undefined)
+    show()
+    document.addEventListener('visibilitychange', show)
+    return () => document.removeEventListener('visibilitychange', show)
+  }, [waiting])
+
   useEffect(() => {
     let tried = false
     const tap = () => {
@@ -66,7 +84,9 @@ export function App() {
   useEffect(() => {
     const open = (e: MessageEvent) => {
       const roomId: unknown = (e.data as { openRoom?: unknown } | null)?.openRoom
-      if (isRoomId(roomId)) navigate({ name: 'chat', roomId })
+      if (!isRoomId(roomId)) return
+      navigate({ name: 'chat', roomId })
+      window.dispatchEvent(new CustomEvent('sotto-open', { detail: roomId }))
     }
     navigator.serviceWorker?.addEventListener('message', open)
     return () => navigator.serviceWorker?.removeEventListener('message', open)

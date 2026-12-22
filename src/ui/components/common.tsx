@@ -120,19 +120,24 @@ export function Sheet({
   onClose,
   title,
   full,
+  dark,
   children,
 }: {
   open: boolean
   onClose: () => void
   title: string
   full?: boolean
+  dark?: boolean
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  // A new handler each render must not move the focus: that would close the keyboard.
+  const closing = useRef(onClose)
+  closing.current = onClose
   useEffect(() => {
     if (!open) return
     const prev = document.activeElement as HTMLElement | null
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closing.current()
     window.addEventListener('keydown', onKey)
     const first = ref.current?.querySelector<HTMLElement>('input, textarea, button:not([data-close])')
     ;(first ?? ref.current)?.focus()
@@ -140,12 +145,12 @@ export function Sheet({
       window.removeEventListener('keydown', onKey)
       prev?.focus?.()
     }
-  }, [open, onClose])
+  }, [open])
   // Opening a game from far down the list starts at its top.
   useEffect(() => { ref.current?.scrollTo(0, 0) }, [title, full])
   if (!open) return null
   return (
-    <div className="anim-fade fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center" onClick={onClose}>
+    <div className={`anim-fade fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center ${dark ? 'dark' : ''}`} onClick={onClose}>
       <div
         ref={ref}
         role="dialog"
@@ -170,6 +175,25 @@ export function Sheet({
         <div className={full ? 'pl-safe pr-safe' : ''}><div className={`pb-6 ${full ? 'game-stage mx-auto max-w-2xl px-3' : 'px-5'}`}>{children}</div></div>
       </div>
     </div>
+  )
+}
+
+/** One of a chat's tabs, shown in place of the conversation. */
+export function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="pl-safe pr-safe pb-safe min-h-0 flex-1 overflow-y-auto bg-slate-50 text-slate-900 dark:bg-ink-900 dark:text-slate-100">
+      <div className="mx-auto max-w-xl px-4 py-4">{children}</div>
+    </section>
+  )
+}
+
+/** Things few people need, out of the way. */
+export function Advanced({ children }: { children: ReactNode }) {
+  return (
+    <details className="mb-6">
+      <summary className="min-h-11 cursor-pointer px-1 py-3 font-semibold text-slate-600 dark:text-slate-300">Advanced</summary>
+      <div className="pt-2">{children}</div>
+    </details>
   )
 }
 

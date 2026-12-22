@@ -58,6 +58,8 @@ self.addEventListener('push', (e) => {
     if (!apple && (await windows()).some(c => c.visibilityState === 'visible')) return
     if (notice) await showNotice(self.registration, notice.room, notice.name, notice.title, notice.body)
     else await self.registration.showNotification('Sotto', { body: 'New activity', tag: 'sotto', icon: 'icon-192.png' })
+    // Chats with news, until the app opens and counts properly.
+    await self.navigator.setAppBadge?.((await self.registration.getNotifications()).length).catch(() => undefined)
   })())
 })
 

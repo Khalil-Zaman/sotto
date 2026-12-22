@@ -1,17 +1,18 @@
-import { useCallback, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { RoomEngine } from '../../messaging/engine'
 import type { RoomView } from '../../messaging/view'
 import { boardNames, type BoardKind } from '../../protocol/boards'
 import { navigate } from '../router'
-import { GameRow } from './GameRow'
+import { GameTile } from './GameTile'
 import { StrategyBoard } from './StrategyBoard'
-import { boardInvite, games, kinds, invitation, gameName, isCardRound, type RoomGame, gameStatus, gameOver, myTurn, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
+import { boardInvite, games, kinds, invitation, gameName, isCardRound, type RoomGame, gameStatus, gameOver, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
 import { cardKinds, cardInvite } from '../../messaging/cards'
 import { CardTable } from './CardTable'
 import { Thread } from './Thread'
 import { challenge, challengeNames, mediaLabel, type Challenge } from '../../messaging/media'
 import { readDrawing, snapOver } from '../../messaging/drawing'
-import { Sheet } from './common'
+import { seeGames, wantsYou } from '../alerts'
+import { Button, Panel, Sheet } from './common'
 
 export function Games({ room, engine, rounds, active, select, create, view }: {
   room: RoomView
@@ -22,7 +23,8 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
   create: (mode: Challenge) => void
   view: (id: string) => void
 }) {
-  const close = useCallback(() => select(null), [select])
+  const close = () => select(null)
+  useEffect(() => { if (!active) seeGames(room) }, [active, room])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const self = room.members.find(m => m.isSelf)!.pub
@@ -42,26 +44,25 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
     }
   }
   const status = (r: RoomGame) => gameStatus(r, self, name)
-  const ordered = [...rounds.values()].reverse().sort((a, b) => Number(myTurn(b, self)) - Number(myTurn(a, self)))
+  const ordered = [...rounds.values()].reverse().sort((a, b) => Number(wantsYou(b, self)) - Number(wantsYou(a, self)))
   const challenges = room.snaps.filter(s => challenge(s.mode)).reverse()
   const section = (done: boolean) => {
     const matches = ordered.filter(r => gameOver(r) === done)
     const creative = challenges.filter(s => snapOver(s, room.notes.get(s.id)) === done)
     if (!matches.length && !creative.length) return null
-    return <section className="mb-4 border-b border-slate-400/25 pb-3">
-      <h3 className="mb-1 font-bold">{done ? 'Completed games' : 'In progress'}</h3>
+    return <section className="mb-6">
+      <h3 className="mb-1 text-lg font-bold">{done ? 'Finished' : 'Playing now'}</h3>
       {matches.map(r => (
-        <button key={r.id} className="block w-full py-2 text-left" onClick={() => select(r.id)}>
-          <span className="block truncate font-semibold">{gameName(r)} · {r.players.map(name).join(' vs ')}</span>
+        <button key={r.id} className="mb-2 block w-full rounded-2xl bg-white px-4 py-3 text-left shadow-sm dark:bg-ink-800" onClick={() => select(r.id)}>
+          <span className="flex items-center gap-2 font-semibold">{wantsYou(r, self) && <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-red-600" />}<span className="truncate">{gameName(r)} · {r.players.map(name).join(' vs ')}</span></span>
           <span className="text-sm text-brand-700 dark:text-brand-100">{status(r)}
-            {!isCardRound(r) && ' · ' + r.moves.length + ' moves'} · {room.notes.get(r.id)?.length ?? 0} replies
           </span>
         </button>
       ))}
       {creative.map(s => (
-        <button key={s.id} className="block w-full truncate py-2 text-left" onClick={() => view(s.id)}>
+        <button key={s.id} className="mb-2 block w-full truncate rounded-2xl bg-white px-4 py-3 text-left shadow-sm dark:bg-ink-800" onClick={() => view(s.id)}>
           <span className="block truncate font-semibold">{mediaLabel(s)} · {name(s.from)}</span>
-          <span className="text-sm text-brand-700 dark:text-brand-100">{challengeText(s)} · {room.notes.get(s.id)?.length ?? 0} replies</span>
+          <span className="text-sm text-brand-700 dark:text-brand-100">{challengeText(s)}</span>
         </button>
       ))}
     </section>
@@ -72,8 +73,31 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
     if (d.over) return d.winner ? name(d.winner) + ' guessed ' + (d.word ?? 'it') : 'It was ' + d.word
     return s.from === self ? 'Waiting for guesses' : 'Your guess · ' + d.letters.join(' + ') + ' letters'
   }
+  if (!round) return (
+    <Panel title="Games">
+      {section(false)}
+      <h2 className="mb-3 text-lg font-bold">Start a game</h2>
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {(['draw', 'caption', 'hunt'] as const).map((k, i) => (
+          <button key={k} className="game-tile" onClick={() => create(k)}>
+            <span aria-hidden className="grid size-[60px] place-items-center rounded-xl bg-amber-100 text-3xl dark:bg-amber-500/20">{['🎨', '💬', '🔎'][i]}</span>
+            <span>
+              <span className="block leading-tight font-semibold">{challengeNames[k]}</span>
+              <span className="mt-0.5 block text-xs text-slate-600 dark:text-slate-300">Everyone</span>
+            </span>
+          </button>
+        ))}
+        {kinds.map(k => <GameTile key={k} game={k} disabled={busy} onClick={() => void send(invitation(k))} />)}
+        {(Object.keys(boardNames) as BoardKind[]).map(k => <GameTile key={k} game={k} disabled={busy} onClick={() => void send(boardInvite(k))} />)}
+        {cardKinds.map(k => <GameTile key={k} game={k} disabled={busy} onClick={() => void send(cardInvite(k))} />)}
+      </div>
+      <Button variant="secondary" className="mb-6 w-full" onClick={() => navigate({ name: 'solo' })}>Play the computer instead</Button>
+      {section(true)}
+      {error && <p role="alert">Couldn’t start the game. Please try again.</p>}
+    </Panel>
+  )
   return (
-    <Sheet full={!!round} open={active !== null} title={round ? gameName(round) : 'Room games'} onClose={close}>
+    <Sheet full open title={gameName(round)} onClose={close}>
       <div className="text-slate-900 dark:text-slate-100">
         {round && isCardRound(round) ? (
           <>
@@ -114,25 +138,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
             </div>
           </>
         ) : (
-          <>
-            {section(false)}
-            <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-300">Creative games · Everyone</h3>
-            <div className="mt-2 mb-5 grid grid-cols-3 gap-2">
-              {(['draw','caption','hunt'] as const).map((k, i) => (
-                <button key={k} className="rounded-xl bg-brand-50 px-1 py-3 text-xs font-semibold text-brand-800 dark:bg-ink-700 dark:text-brand-100" onClick={() => create(k)}>
-                  <span className="mb-1 block text-2xl">{['🎨','💬','🔎'][i]}</span>{challengeNames[k]}
-                </button>
-              ))}
-            </div>
-            <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-300">Card tables</h3>
-            {cardKinds.map(k => <GameRow key={k} game={k} disabled={busy} onClick={() => void send(cardInvite(k))} />)}
-            <h3 className="mt-2 border-t border-slate-400/30 pt-4 text-sm font-semibold text-slate-600 dark:text-slate-300">Boards · 2 players</h3>
-            {(Object.keys(boardNames) as BoardKind[]).map(k => <GameRow key={k} game={k} disabled={busy} onClick={() => void send(boardInvite(k))} />)}
-            {kinds.map(k => <GameRow key={k} game={k} disabled={busy} onClick={() => void send(invitation(k))} />)}
-            <button className="w-full border-t border-slate-400/30 py-4 text-left font-semibold text-brand-700 dark:text-brand-100"
-              onClick={() => navigate({ name: 'solo' })}>Nobody around? Play the computer</button>
-            {section(true)}
-          </>
+          null
         )}
         {round && <Thread key={round.id} root={round.id} room={room} engine={engine} />}
         {error && <p role="alert">Couldn’t save your move. Please try again.</p>}

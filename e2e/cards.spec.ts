@@ -5,10 +5,10 @@ test('two people play Rummy: draw, discard, and pick up after a reload', async (
   const people = await Promise.all(['Alice', 'Bob'].map(name => person(browser, name)))
   const [host, bob] = people as [typeof people[0], typeof people[0]]
   await openInvite(bob, await createChat(host.page, 'Rummy night'))
-  const button = (p: typeof host, name: string | RegExp) => p.page.getByRole('dialog').getByRole('button', { name })
+  const button = (p: typeof host, name: string | RegExp) => p.page.locator('[role=dialog], [aria-label=Games]').getByRole('button', { name })
   const hand = (p: typeof host) => p.page.getByRole('dialog').getByLabel('Your cards')
   await host.page.getByRole('button', { name: 'Games', exact: true }).click()
-  await button(host, /Rummy.*Start/).click()
+  await button(host, /^Rummy/).click()
   await expect(button(host, 'Deal cards')).toBeDisabled()
   await messages(bob.page).filter({ hasText: 'Rummy · Join the table' }).click()
   await button(bob, 'Join table').click()
@@ -48,7 +48,7 @@ test('three people join and play all card tables, then resume after reload', asy
   const action = (p: typeof host, name: string | RegExp) => dialog(p).getByRole('button', { name })
   for (const game of ['Palace', 'Presidents', 'Crazy Eights']) {
     await host.page.getByRole('button', { name: 'Games', exact: true }).click()
-    await action(host, new RegExp(game + '.*Start')).click()
+    await host.page.getByRole('region', { name: 'Games' }).getByRole('button', { name: new RegExp('^' + game + '\\s*\\d') }).click()
     await expect(action(host, 'Deal cards')).toBeDisabled()
     await Promise.all(people.slice(1).map(async p => {
       await messages(p.page).filter({ hasText: game + ' · Join the table' }).click()

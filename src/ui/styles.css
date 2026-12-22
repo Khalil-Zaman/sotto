@@ -95,9 +95,23 @@ body {
   border-radius: 1rem;
   padding: 0 .38rem;
   color: white;
-  background: #0f766e;
+  background: #dc2626;
   font-size: .75rem;
 }
+.game-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .6rem;
+  padding: 1rem .5rem;
+  border-radius: 1.25rem;
+  background: white;
+  box-shadow: 0 1px 3px #0b141618;
+  text-align: center;
+  transition: transform .1s;
+}
+.game-tile:active { transform: scale(.97); }
+.dark .game-tile { background: #111f22; }
 .room-input, .studio-button {
   display: flex;
   min-height: 44px;

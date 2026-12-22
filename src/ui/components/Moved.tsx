@@ -17,7 +17,7 @@ export function Moved() {
         {inApp ? 'Open it from there. Your name and chats are in the app.' : 'Your chats are active in another app or browser.'}
       </p>
       {invite && <>
-        <p className="mb-3 max-w-xs text-sm">To join this invite, copy it, open the app and tap <b>New room</b>.</p>
+        <p className="mb-3 max-w-xs text-sm">To join this invite, copy it, open the app and tap <b>New chat</b>.</p>
         <Button className="mb-3" onClick={() => void navigator.clipboard.writeText(location.href).then(() => setCopied(true))}>
           {copied ? 'Copied' : 'Copy invite'}
         </Button>

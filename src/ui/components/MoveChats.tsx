@@ -47,12 +47,12 @@ export function MoveChats() {
             <input className="room-input mt-2" value={code} onChange={e => setCode(e.target.value)} maxLength={140}
               spellCheck={false} autoCapitalize="none" autoComplete="off" placeholder="Paste from your installed app" />
           </label>
-          <p>Use only a code from your own app. Never send a transfer file to anyone. It contains your identity, room keys, messages and private media.</p>
-          <p>Moving pauses all {snap.rooms.length === 1 ? 'chats' : snap.rooms.length + ' rooms'} in this browser, including after a reload. You’ll save a file for the installed app next.</p>
+          <p>Use only a code from your own app. Never send a transfer file to anyone. It contains your identity, chat keys, messages and private media.</p>
+          <p>Moving pauses all {snap.rooms.length === 1 ? 'chats' : snap.rooms.length + ' chats'} in this browser, including after a reload. You’ll save a file for the installed app next.</p>
           <Button className="w-full" disabled={busy || !code.trim()} onClick={() => void transfer()}>Pause browser and prepare file</Button>
         </> : <>
-          <p>Keep the same identity, rooms and game seats. Only do this in your empty installed app.</p>
-          <p><b>1.</b> Copy this code. In the browser where you chatted, go to <b>Settings → Move chats to installed app</b> and paste it.</p>
+          <p>Keep the same identity, chats and game seats. Only do this in your empty installed app.</p>
+          <p><b>1.</b> Copy this code. In the browser where you chatted, go to <b>Settings → Advanced → Move chats to installed app</b> and paste it.</p>
           {code && <div className="rounded-xl bg-slate-100 p-3 dark:bg-ink-700">
             <code className="block select-all break-all text-xs" data-testid="pairing-code">{code}</code>
             <Button className="mt-3 w-full" onClick={async () => {

@@ -6,7 +6,7 @@ import { useController, useSnapshot } from '../context'
 import { formatBytes } from '../format'
 import { goBack } from '../router'
 import { getTheme, setTheme, type Theme } from '../theme'
-import { Avatar, Button, IconButton, Section, Sheet, Toggle, TopBar } from '../components/common'
+import { Advanced, Avatar, Button, IconButton, Section, Sheet, Toggle, TopBar } from '../components/common'
 import { BackIcon, ChevronRight } from '../components/icons'
 import { NotificationSettings } from '../components/Notifications'
 import { MoveChats } from '../components/MoveChats'
@@ -53,22 +53,6 @@ export function SettingsScreen() {
             </button>
           </Section>
 
-          <Section title="This device">
-            <div className="space-y-1 py-3 text-sm text-slate-600 dark:text-slate-300">
-              {localDevice(self).role === 'primary' ? <>
-                <p className="font-semibold text-slate-900 dark:text-white">Primary device</p>
-                <p>This device holds your identity key. You can back up your identity or move your chats from here.</p>
-              </> : <p>Linked device · Manage your identity on your primary device.</p>}
-            </div>
-          </Section>
-
-          <Section title="Installed app">
-            <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
-              <p>If the installed app shows your rooms, you’re all set. If it opens empty, move your chats before using another invite.</p>
-              <MoveChats />
-            </div>
-          </Section>
-
           <NotificationSettings />
 
           <Section title="Privacy">
@@ -78,12 +62,6 @@ export function SettingsScreen() {
               checked={self.settings.readReceipts}
               onChange={(v) => void controller.updateSettings({ ...self.settings, readReceipts: v })}
             />
-            {provider && <Toggle
-              label="Offline delivery"
-              description="Deliver messages when you're not online together. Encrypted copies wait on outside relays, which see your IP address, sizes and timing. You can change this per chat."
-              checked={self.settings.offlineDelivery ?? true}
-              onChange={(v) => void controller.updateSettings({ ...self.settings, offlineDelivery: v })}
-            />}
           </Section>
 
           <Section title="Appearance">
@@ -103,6 +81,31 @@ export function SettingsScreen() {
                   {t}
                 </button>
               ))}
+            </div>
+          </Section>
+
+          <Advanced>
+            {provider && <Section title="Messages">
+            <Toggle
+              label="Offline delivery"
+              description="Deliver messages when you're not online together. Encrypted copies wait on outside relays, which see your IP address, sizes and timing. You can change this per chat."
+              checked={self.settings.offlineDelivery ?? true}
+              onChange={(v) => void controller.updateSettings({ ...self.settings, offlineDelivery: v })}
+            />
+            </Section>}
+          <Section title="This device">
+            <div className="space-y-1 py-3 text-sm text-slate-600 dark:text-slate-300">
+              {localDevice(self).role === 'primary' ? <>
+                <p className="font-semibold text-slate-900 dark:text-white">Primary device</p>
+                <p>This device holds your identity key. You can back up your identity or move your chats from here.</p>
+              </> : <p>Linked device · Manage your identity on your primary device.</p>}
+            </div>
+          </Section>
+
+          <Section title="Installed app">
+            <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
+              <p>If the installed app shows your chats, you’re all set. If it opens empty, move your chats before using another invite.</p>
+              <MoveChats />
             </div>
           </Section>
 
@@ -163,6 +166,7 @@ export function SettingsScreen() {
               </p>
             </div>
           </Section>
+          </Advanced>
         </div>
       </main>
 

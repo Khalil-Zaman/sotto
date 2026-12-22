@@ -4,7 +4,6 @@ import { soloName, type SoloGame } from '../../messaging/solo'
 import { Token } from './StrategyBoard'
 
 const suit: Record<CardKind, [string, string]> = { rummy: ['♥', '7'], palace: ['♠', '10'], presidents: ['♣', 'A'], eights: ['♠', '8'] }
-const hints = { chess: 'Checkmate the king', checkers: 'Jump, capture and crown', crosses: 'Line up three', four: 'Line up four' }
 
 function Picture({ game: g }: { game: SoloGame }) {
   if (g === 'chess' || g === 'checkers') return (
@@ -25,20 +24,20 @@ function Picture({ game: g }: { game: SoloGame }) {
   )
 }
 
-export function GameRow({ game: g, solo, action = 'Start', disabled, onClick }: {
-  game: SoloGame; solo?: boolean; action?: string; disabled?: boolean; onClick: () => void
+/** A big, tappable game. */
+export function GameTile({ game: g, solo, note, disabled, onClick }: {
+  game: SoloGame; solo?: boolean; note?: string; disabled?: boolean; onClick: () => void
 }) {
   const cards = Object.hasOwn(cardGames, g) ? cardGames[g as CardKind] : undefined
   return (
-    <button disabled={disabled} onClick={onClick}
-      className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700">
+    <button disabled={disabled} onClick={onClick} className="game-tile">
       <Picture game={g} />
-      <span className="flex-1 font-semibold">{soloName(g)}
-        <span className="block text-xs font-normal text-slate-600 dark:text-slate-300">
-          {cards ? cards.hint + (solo ? '' : ` · ${cards.min}–5 players`) : hints[g as keyof typeof hints]}
+      <span>
+        <span className="block leading-tight font-semibold">{soloName(g)}</span>
+        <span className={`mt-0.5 block text-xs ${note ? 'font-bold text-brand-700 dark:text-brand-100' : 'text-slate-600 dark:text-slate-300'}`}>
+          {note ?? (solo ? cards ? 'Cards' : 'Board' : cards ? `${cards.min}–5 players` : '2 players')}
         </span>
       </span>
-      <span className="pr-2 text-sm font-bold text-brand-700 dark:text-brand-100">{action}</span>
     </button>
   )
 }

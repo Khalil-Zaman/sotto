@@ -83,12 +83,6 @@ export function NewChatSheet({
   const controller = useController()
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    if (!open) return
-    setTitle('')
-    setLink('')
-    setBad(false)
-  }, [open])
   const [link, setLink] = useState('')
   const [bad, setBad] = useState(false)
   const join = async () => {
@@ -115,7 +109,7 @@ export function NewChatSheet({
     }
   }
   return (
-    <Sheet open={open} onClose={onClose} title="New room">
+    <Sheet open={open} onClose={onClose} title="New chat">
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -123,7 +117,7 @@ export function NewChatSheet({
         }}
       >
         <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300" htmlFor="chat-title">
-          Room name <span className="font-normal text-slate-400">(optional)</span>
+          Chat name <span className="font-normal text-slate-400">(optional)</span>
         </label>
         <input
           id="chat-title"
