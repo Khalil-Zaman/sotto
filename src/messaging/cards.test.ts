@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { generateIdentity, type Identity } from '../crypto/identity'
-import { applyPlay, cardInvite, cardKinds, count, deal, dealText, joinText, meldOf, options, playText, points, replayCards, seedShare } from './cards'
+import { applyPlay, cardGames, cardInvite, cardKinds, count, deal, dealText, joinText, meldOf, displayMove, handDone, options, playText, points, replayCards, seedShare, teenTarget, trickWinner } from './cards'
 
 const people = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map(n => [n, generateIdentity()])) as Record<string, Identity>
 const pub = (n: string) => people[n]!.publicKey
@@ -15,11 +15,11 @@ const random = (seed: number) => () => {
 }
 
 describe.each(cardKinds)('%s', kind => {
-  it.each([3, 4, 5])('plays complete deals with %i seats', n => {
+  it.each([3, 4, 5].filter(n => n <= cardGames[kind].max))('plays complete deals with %i seats', n => {
     for (let seed = 0; seed < 5; seed++) {
       const t = deal(kind, n, String(seed))
       const next = random(seed)
-      expect(t.seats.reduce((total, s) => total + count(s), 0) + t.stock.length + t.pile.length).toBe(52)
+      expect(t.seats.reduce((total, s) => total + count(s), 0) + t.stock.length + t.pile.length).toBe(kind === 'teen' ? 30 : 52)
       for (let i = 0; i < 1200 && !t.winners.length; i++) {
         const actions = options(t)
         const choice = actions[kind === 'rummy' ? Math.floor(next() * actions.length) : (seed * 7 + i * 31) % actions.length]!
@@ -263,5 +263,79 @@ describe('rummy', () => {
     stuck.shuffles = 2
     expect(applyPlay(stuck, '🎲 Drew a card')).toBe(true)
     expect(stuck.winners).toEqual([1])
+  })
+})
+
+describe('teen do paanch', () => {
+  const card = (name: string) => ['3','4','5','6','7','8','9','10','J','Q','K','A','2'].indexOf(name.slice(0, -1)) * 4 + '♣♦♥♠'.indexOf(name.at(-1)!)
+  const cards = (names: string) => names.split(' ').map(card)
+  const act = (t: ReturnType<typeof deal>, text: string) => expect(applyPlay(t, '🎲 ' + text), text).toBe(true)
+
+  it('uses 30 cards, and the player who needs five picks trumps from five cards', () => {
+    const t = deal('teen', 3, 'x')
+    expect(() => deal('teen', 4, 'x')).toThrow()
+    const all = [...t.seats.flatMap(s => s.hand), ...t.stock]
+    expect(new Set(all).size).toBe(30)
+    expect(all.filter(c => c < card('8♣')).sort()).toEqual(cards('7♥ 7♠'))
+    expect(t.seats.map(s => s.hand.length)).toEqual([5, 5, 5])
+    expect(t.current).toBe(1)
+    act(t, 'Chose ♥ as trumps')
+    expect(t.seats.map(s => s.hand.length)).toEqual([10, 10, 10])
+    expect(t.current).toBe(1)
+    for (const seat of [0, 1, 2]) expect([0, 1, 2].map(h => teenTarget(h, seat)).sort()).toEqual([2, 3, 5])
+  })
+
+  it('makes players follow suit, and gives the trick to the highest trump', () => {
+    const t = deal('teen', 3, 'x')
+    act(t, 'Chose ♥ as trumps')
+    t.seats[1]!.hand = cards('9♠ 8♣')
+    t.seats[2]!.hand = cards('A♠ A♥')
+    t.seats[0]!.hand = cards('7♥ K♣')
+    act(t, 'Played 9♠')
+    expect(options(t).map(playText)).toEqual(['🎲 Played A♠'])
+    act(t, 'Played A♠')
+    expect(options(t)).toHaveLength(2)
+    act(t, 'Played 7♥')
+    expect([t.current, t.teen!.tricks]).toEqual([0, [1, 0, 0]])
+    act(t, 'Played K♣') // leads the next trick, which clears the last
+    expect(t.pile).toEqual(cards('K♣'))
+    expect(trickWinner(cards('8♦ A♣ 9♦'), 3)).toBe(2)
+  })
+
+  it('takes a card for each extra trick from whoever fell short, once', () => {
+    const t = deal('teen', 3, 'x')
+    act(t, 'Chose ♠ as trumps')
+    for (const s of t.seats) s.hand = []
+    t.teen!.tricks = [4, 3, 3] // needed 2, 5, 3
+    expect(handDone(t)).toBe(true)
+    t.current = 1
+    act(t, 'Dealt hand 2')
+    expect(t.current).toBe(2) // the deal moved on, so now this seat needs five
+    act(t, 'Chose ♣ as trumps')
+    for (let i = 0; i < 2; i++) {
+      expect(t.current).toBe(0)
+      expect([t.seats[0]!.hand.length, t.seats[1]!.hand.length]).toEqual([11, 9])
+      expect(t.seats[0]!.hand).toContain(t.drawn)
+      const text = playText(options(t)[0]!)
+      expect(displayMove(text)).toBe('🎲 Gave back a card')
+      expect(applyPlay(t, text)).toBe(true)
+    }
+    expect(t.seats.map(s => s.hand.length)).toEqual([10, 10, 10])
+    expect(t.current).toBe(2)
+    expect(t.drawn).toBeUndefined()
+  })
+
+  it('always shares out thirty tricks over three hands', () => {
+    for (let seed = 0; seed < 30; seed++) {
+      const t = deal('teen', 3, String(seed))
+      const next = random(seed)
+      while (!t.winners.length) {
+        const plays = options(t)
+        applyPlay(t, playText(plays[Math.floor(next() * plays.length)]!))
+      }
+      const { totals } = t.teen!
+      expect(totals.reduce((a, b) => a + b)).toBe(30)
+      expect(t.winners.every(w => totals[w] === Math.max(...totals))).toBe(true)
+    }
   })
 })

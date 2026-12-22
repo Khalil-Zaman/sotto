@@ -5,6 +5,7 @@ import { NotificationPrompt } from '../components/Notifications'
 import { EmojiPicker } from '../components/EmojiPicker'
 import { alerts } from '../alerts'
 import { Reactions, SnapCard } from '../components/SnapCard'
+import { displayMove } from '../../messaging/cards'
 import { gameStatus, type RoomGame } from '../../messaging/games'
 import type { EngineStatus } from '../../messaging/engine'
 import type { MemberView, MessageView, RoomView } from '../../messaging/view'
@@ -429,7 +430,7 @@ function Bubble({
             </span>
           )}
           <span className="text-[15.5px] leading-snug break-words whitespace-pre-wrap" data-testid="message-text">
-            {linkify(m.text).map((part, i) =>
+            {linkify(displayMove(m.text)).map((part, i) =>
               part.href ? (
                 <a
                   key={i}

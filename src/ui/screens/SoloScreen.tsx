@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { botMove } from '../../messaging/bots'
 import { canPlay, finished, gameOver, gameStatus, isCardRound, moveText, games, type RoomGame } from '../../messaging/games'
-import { cardKinds } from '../../messaging/cards'
+import { cardKinds, handDone } from '../../messaging/cards'
 import { isSolo, levels, soloName, soloRound, you, type Level, type Solo, type SoloGame } from '../../messaging/solo'
 import { BackIcon } from '../components/icons'
 import { CardTable } from '../components/CardTable'
@@ -33,7 +33,7 @@ export function SoloScreen({ game }: { game?: SoloGame }) {
         <h1 className="flex-1 truncate px-1 text-lg font-semibold">{game ? soloName(game) : 'Play the computer'}</h1>
       </TopBar>
       <main className="pl-safe pr-safe pb-safe flex-1 overflow-y-auto">
-        <div className={`mx-auto px-3 py-4 ${game ? 'max-w-2xl' : 'max-w-md'}`}>
+        <div className={`mx-auto px-3 ${game === 'teen' ? 'pb-4' : 'py-4'} ${game ? 'max-w-2xl' : 'max-w-md'}`}>
           {game ? <Play game={game} /> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{list.map(g => {
             const saved = load(g)
             const round = saved?.moves.length ? soloRound(saved) : undefined
@@ -50,19 +50,21 @@ function Play({ game }: { game: SoloGame }) {
   const [solo, setSolo] = useState(() => load(game) ?? fresh(game, savedLevel()))
   const round = useMemo(() => soloRound(solo)!, [solo])
   const over = gameOver(round)
+  const table = isCardRound(round) ? round.table : undefined
+  const teen = game === 'teen'
   const bots = round.players.length - 1
-  const name = (pub: string) => pub === you ? 'You' : bots > 1 ? 'Computer ' + pub.slice(3) : 'Computer'
+  const name = (pub: string) => pub === you ? 'You' : teen ? ['Amber', 'Basil'][Number(pub.slice(3)) - 1]! : bots > 1 ? 'Computer ' + pub.slice(3) : 'Computer'
   const waiting = !over && mover(round) !== you
   useEffect(() => localStorage.setItem(key(game), JSON.stringify(solo)), [game, solo])
   useEffect(() => {
-    if (!waiting) return
+    if (!waiting || (table && handDone(table))) return // the score waits for a tap
     // A short pause so each move can be followed.
     const timer = setTimeout(() => setSolo(s => {
       const move = botMove(s)
       return move ? { ...s, moves: [...s.moves, move] } : s
-    }), isCardRound(round) ? 900 : 500)
+    }), table?.pile.length === 3 && teen ? 1600 : table ? 900 : 500)
     return () => clearTimeout(timer)
-  }, [waiting, solo, round])
+  }, [waiting, solo, table, teen])
   const send = (text: string) => setSolo(s => {
     const next = { ...s, moves: [...s.moves, text] }
     return soloRound(next) ? next : s
@@ -72,8 +74,7 @@ function Play({ game }: { game: SoloGame }) {
     setConfirm(false)
     setSolo(s => fresh(game, s.level, over && !isCardRound(round) ? !s.botStarts : s.botStarts))
   }
-  return (
-    <>
+  const difficulty = (
       <div role="radiogroup" aria-label="Difficulty" className="mb-4 flex rounded-xl bg-slate-200 p-1 dark:bg-ink-700">
         {levels.map(level => (
           <button key={level} role="radio" aria-checked={solo.level === level}
@@ -81,8 +82,13 @@ function Play({ game }: { game: SoloGame }) {
             onClick={() => { localStorage.setItem(levelKey, level); setSolo(s => ({ ...s, level })) }}>{level}</button>
         ))}
       </div>
+  )
+  return (
+    <>
+      {!teen && difficulty}
       {isCardRound(round) ? (
-        <CardTable round={round} self={you} name={name} busy={waiting} send={send} seed={() => ''} />
+        <CardTable round={round} self={you} name={name} busy={waiting} send={send} seed={() => ''} solo
+          avatar={pub => pub === you ? undefined : { emoji: pub === 'bot1' ? '🦊' : '🐼', color: pub === 'bot1' ? '#f59e0b' : '#38bdf8' }} again={again} />
       ) : 'position' in round ? (
         <StrategyBoard key={solo.seed + round.moves.length} round={round} self={you} name={name} busy={waiting} send={send} />
       ) : (
@@ -97,8 +103,9 @@ function Play({ game }: { game: SoloGame }) {
           <p className="my-3 text-center text-sm text-slate-600 dark:text-slate-300">Line up {games[round.kind].goal === 4 ? 'four' : 'three'} to win.</p>
         </>
       )}
+      {teen && difficulty}
       <div className="mt-4">
-        {over ? <Button className="w-full" onClick={again}>Play again</Button> : !round.moves.length ? null : confirm ? (
+        {over && teen ? null : over ? <Button className="w-full" onClick={again}>Play again</Button> : !round.moves.length ? null : confirm ? (
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm">Give up this game?</span>
             <span className="flex gap-2">

@@ -5,7 +5,7 @@ import { forwardPush } from '../network/push'
 import type { PushNotice, PushPayload, SnapBody } from '../protocol/schema'
 import type { StoredEvent } from '../storage/types'
 
-export interface PushInfo { name: string; title?: string; skip: (pub: string) => boolean }
+export interface PushInfo { name: string; title?: string; skip: (pub: string) => boolean; calls?: (pub: string, id: string) => boolean }
 type Waiting = { target: PushNotice; event: StoredEvent; timer?: ReturnType<typeof setTimeout> }
 
 /**
@@ -18,7 +18,7 @@ export class Pusher {
   private waiting = new Set<Waiting>()
 
   constructor(private engine: RoomEngine, private origin: string, private subject: string,
-    private info: () => PushInfo, private timing = { batch: 250, online: 4000, retry: 5000 }) {}
+    private info: () => PushInfo | Promise<PushInfo>, private timing = { batch: 250, online: 4000, retry: 5000 }) {}
 
   queued(id: string) {
     this.batch.add(id)
@@ -44,14 +44,14 @@ export class Pusher {
     this.batch = new Set()
     const events = (await this.engine.events()).filter(e => ids.has(e.id) && !e.gone && e.inner && e.sealed &&
       (e.type === 'chat' || e.type === 'snap')).sort((a, b) => b.seq - a.seq)
-    const { skip } = this.info()
+    const { skip, calls } = await this.info()
     const online = new Set(this.engine.status().online.map(p => p.pub))
     for (const target of this.engine.getRoom().pushTargets ?? []) {
       if (!target.sub || target.from === this.engine.localDevice.person || skip(target.from)) continue
       // Several at once, such as after being offline, make one buzz for the newest.
       const event = events.find(e => {
         const to = e.type === 'snap' ? (e.inner!.body as SnapBody).to : undefined
-        return !to || to === target.from
+        return (!to || to === target.from) && (calls?.(target.from, e.id) ?? true)
       })
       if (!event) continue
       const w: Waiting = { target, event }
@@ -71,7 +71,7 @@ export class Pusher {
   }
 
   private async send({ target, event }: Waiting) {
-    const { name, title } = this.info()
+    const { name, title } = await this.info()
     const payload: PushPayload = { r: this.engine.roomId, n: name, e: event.sealed! }
     if (title) payload.t = title
     let bytes = utf8(JSON.stringify(payload))

@@ -309,6 +309,13 @@ the text to the exact legal options for that hand. Draws, pile recycling, failed
 refills, turn changes and results are derived locally. Spectators cannot claim seats after dealing.
 The table has no live host dependency after dealing, but every seated player must take their own turns.
 
+Teen Do Paanch (3-2-5) plays three hands in one table. Each hand is shuffled from the deck seed plus its number,
+and cards owed from the hand before are drawn unseen from the same seed. The card given back is named in the signed
+move, but the interface shows it only as "Gave back a card".
+
+A move only notifies the member whose turn comes next, or everyone when it ends the game (`callsFor` in
+`messaging/games.ts`).
+
 ### Against the computer
 
 `messaging/solo.ts` rebuilds a game from its list of moves with the same rules as rooms, and

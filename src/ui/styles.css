@@ -163,3 +163,40 @@ body {
 .board-dot, .board-capture { position: absolute; border-radius: 100%; }
 .board-dot { width: 29%; height: 29%; background: #123d35af; }
 .board-capture { width: 91%; height: 91%; border: 3px solid #fcac26; }
+
+/* Teen Do Paanch: one screen, nothing to scroll while playing. */
+.teen {
+  --card: clamp(2.9rem, min(8.4dvh, 17vw), 5rem);
+  display: flex;
+  height: calc(100dvh - 6.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  min-height: 27rem;
+  flex-direction: column;
+  gap: .4rem;
+  margin: 0 -.75rem;
+  color: white;
+  background: radial-gradient(ellipse at 50% 40%, #17705f, #0d463d 75%);
+}
+@media (min-width: 42rem) { .teen { margin: 0; border-radius: 1.5rem; } }
+.teen-card {
+  position: relative;
+  display: block;
+  width: var(--card);
+  height: calc(var(--card) * 1.38);
+  border-radius: calc(var(--card) * .14);
+  background: white;
+  font-weight: 750;
+  box-shadow: 0 2px 6px #041a1855, inset 0 0 0 1px #041a181f;
+}
+.teen-rank { position: absolute; top: 5%; left: 10%; font-size: calc(var(--card) * .4); line-height: 1; letter-spacing: -.05em; }
+.teen-suit { position: absolute; right: 8%; bottom: 5%; font-size: calc(var(--card) * .62); line-height: 1; }
+.teen-hand { display: grid; gap: .35rem; min-height: calc(var(--card) * 2.76 + 1.2rem); align-content: end; padding: .4rem .25rem .75rem; }
+.teen-six { --card: clamp(2.8rem, min(8.4dvh, 14vw), 5rem); }
+.teen-active { background: #fcd34d; box-shadow: 0 0 0 4px #fcd34d40; }
+.teen-spot { --card: clamp(3.3rem, min(10.5dvh, 21vw), 6.2rem); position: absolute; top: 50%; left: 50%; transform: translate(var(--x), var(--y)); transition: opacity .2s .3s; animation: teen-play .28s cubic-bezier(.2,.8,.3,1); }
+.teen-left { --x: -145%; --y: -72%; --fx: -320%; --fy: -90%; }
+.teen-right { --x: 45%; --y: -72%; --fx: 220%; --fy: -90%; }
+.teen-bottom { --x: -50%; --y: -28%; --fx: -50%; --fy: 130%; }
+@keyframes teen-play { from { transform: translate(var(--fx), var(--fy)) } }
+.teen-in { animation: pop-in .2s ease-out; }
+.teen-score { animation: pop-in .25s ease-out; }
+@media (prefers-reduced-motion: reduce) { .teen-spot, .teen-in, .teen-score { animation: none; } }

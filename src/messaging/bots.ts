@@ -1,6 +1,6 @@
 import { Chess, type Move } from 'chess.js'
 import { boardMove, type Position, type Step } from '../protocol/boards'
-import { count, meldOf, options, playText, points, rank, source, type Play, type Table } from './cards'
+import { count, meldOf, options, playText, points, rank, source, trick, trickWinner, type Play, type Table } from './cards'
 import { finished, gameOver, games, isCardRound, moveText, target, turn, type Round } from './games'
 import { soloRound, you, type Level, type Solo } from './solo'
 
@@ -238,6 +238,7 @@ export function cardBot(t: Table, level: Level, random: Random = Math.random): s
   if (slips(level, random)) return playText(any(plays, random))
   const { hand } = t.seats[t.current]!
   const mine = source(t.seats[t.current]!)
+  if (t.kind === 'teen') return playText(teenBot(t, hand, plays, level, random))
   if (t.kind === 'rummy') return playText(rummyBot(t, hand, plays, random))
   return playText(best(plays, p => {
     if (p.action !== 'play') return p.action === 'flip' ? 0 : p.action === 'draw' ? -500 : -1000
@@ -254,6 +255,37 @@ export function cardBot(t: Table, level: Level, random: Random = Math.random): s
     const special = t.kind === 'palace' && (r === 12 || r === 7) ? 40 : 0
     return size * 6 - r * 3 - special - (same - size) * 4
   }, random))
+}
+
+function teenBot(t: Table, hand: number[], plays: Play[], level: Level, random: Random): Play {
+  const { trump, seen } = t.teen!
+  const value = (c: number) => rank(c) - 4 + (c % 4 === trump ? 9 : 0)
+  // Trumps: length first, then strength.
+  if (trump === undefined) return best(plays, p => p.action === 'trump' ?
+    hand.filter(c => c % 4 === p.suit).reduce((sum, c) => sum + 6 + rank(c) - 4, 0) : 0, random)
+  // Give back something weak, from a short suit so it can be trumped later.
+  if (plays[0]!.action === 'give') return best(plays, p => p.action === 'give' ?
+    -value(p.card) * 3 - hand.filter(c => c % 4 === p.card % 4).length : 0, random)
+  const table = trick(t)
+  // Cards nobody has shown yet that would beat this one.
+  const beaters = (c: number) => {
+    let n = 0
+    for (let x = rank(c) + 1; x <= 11; x++) if (![...hand, ...seen].includes(x * 4 + c % 4)) n++
+    return n
+  }
+  return best(plays, p => {
+    if (p.action !== 'play') return 0
+    const c = p.cards[0]!
+    const cost = value(c)
+    if (!table.length) {
+      // Lead what can't be beaten, and otherwise something small.
+      const sure = level === 'Easy' ? rank(c) === 11 : !beaters(c)
+      return sure ? 100 + (c % 4 === trump ? 5 : 0) - cost / 10 : -cost
+    }
+    if (trickWinner([...table, c], trump) !== table.length) return -cost
+    // Last to play: the cheapest card that wins. Second: only if it may hold.
+    return table.length === 2 ? 100 - cost : beaters(c) < 2 || c % 4 === trump ? 50 - cost : -cost
+  }, random)
 }
 
 /** How useful a card is with the rest of the hand: pairs and near runs. */

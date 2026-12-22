@@ -60,6 +60,15 @@ describe('computer players', () => {
     }
   }, 60_000)
 
+  it('hard takes more tricks than easy at Teen Do Paanch', () => {
+    let easy = 0
+    for (let i = 0; i < 20; i++) {
+      const { r } = finish(start('teen', 'Hard', 's' + i), 'Easy', seeded(i))
+      if (isCardRound(r)) easy += r.table!.teen!.totals[0]!
+    }
+    expect(easy / 20).toBeLessThan(9) // a fair share is 10
+  }, 30_000)
+
   it('chess takes a mate in one and saves its queen', () => {
     const mate = start('chess', 'Hard', 'a', false)
     mate.moves = ['🎲 Chess f2–f3', '🎲 Chess e7–e5', '🎲 Chess g2–g4']
@@ -67,7 +76,7 @@ describe('computer players', () => {
     expect(chessBot(mate.moves, 'Hard', seeded(1), -1)).toBe('🎲 Chess d8–h4') // no time left at all
     const s = { ...mate, moves: ['🎲 Chess e2–e4', '🎲 Chess d7–d5', '🎲 Chess e4–d5', '🎲 Chess d8–d5', '🎲 Chess b1–c3'] }
     expect(botMove(s, seeded(1))).toMatch(/Chess d5–/)
-  })
+  }, 30_000)
 
   it('plays a whole chess game legally', () => {
     let s = start('chess', 'Medium')

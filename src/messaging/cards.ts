@@ -4,27 +4,38 @@ import { utf8 } from '../crypto/encoding'
 import type { MessageView } from './view'
 
 export const cardGames = {
+  teen: {
+    name: 'Teen Do Paanch',
+    min: 3,
+    max: 3,
+    hint: '3-2-5: win the tricks you need',
+    rules: 'Three players, 30 cards: 8 up to ace in every suit, plus the 7 of hearts and the 7 of spades. The dealer needs 2 tricks, the next player needs 5 and the last needs 3. The player who needs 5 sees their first five cards, picks trumps and leads. Follow the suit that was led if you can. Otherwise play anything. The highest trump wins the trick, or the highest card of the suit led. Win more than you needed and, in the next hand, you take that many cards unseen from whoever fell short, giving one back each time. Everyone deals once. Most tricks after three hands wins.',
+  },
   rummy: {
     name: 'Rummy',
     min: 2,
+    max: 5,
     hint: 'Collect sets and runs, then go out',
     rules: 'Two players get 10 cards, three or four get 7, five get 6. On your turn, draw from the deck or take the top discard. Then, if you like, lay down sets (three or four of a rank) and runs (three or more in a row in one suit), or add cards to anything on the table. Discard to end your turn. An ace is low or high, but runs don’t wrap around. You can’t discard the card you just took from the discards, unless it’s your last. First to empty their hand wins. If the deck runs out a third time, the fewest points left wins: face cards 10, aces 1, the rest their number.',
   },
   palace: {
     name: 'Palace',
     min: 3,
+    max: 5,
     hint: 'Empty your hand, then your table',
     rules: 'Play one or more equal cards at least as high as the top card. A 2 resets the pile. A 10 or four equal ranks on top burn it and give you another turn. Draw back to three. Once your hand is empty, use your face-up cards, then flip blind. A failed flip or no legal play means taking the pile. With two players left, every third pickup burns the pile instead. Avoid finishing last.',
   },
   presidents: {
     name: 'Presidents',
     min: 3,
+    max: 5,
     hint: 'Beat the set or pass',
     rules: 'Lead with a single or a set of equal ranks. Beat it with exactly as many cards of a higher rank, from 3 low to 2 high. Passing sits you out until the pile clears. The last player to beat the pile leads again, or the next player if they went out. First out is President. Each deal stands alone.',
   },
   eights: {
     name: 'Crazy Eights',
     min: 3,
+    max: 5,
     hint: 'Match a suit or change it with an 8',
     rules: 'Match the top rank or the active suit. Play an 8 at any time to name a new suit. If stuck, draw one and end your turn. The pile recycles when needed. First out wins. If nobody can draw or play, the smallest hand wins. Ties share the win.',
   },
@@ -56,6 +67,20 @@ export const rank = (c: number) => Math.floor(c / 4)
 export const face = (c: number) => ranks[rank(c)]! + suits[c % 4]!
 
 export interface Seat { hand: number[]; up: number[]; down: number[] }
+/** Teen Do Paanch: the hand being played, and the game so far. */
+export interface Teen {
+  /** 0 to 2. Its number is also the dealer's seat. */
+  hand: number
+  trump?: number
+  tricks: number[]
+  totals: number[]
+  /** Cards still to change hands before play starts. */
+  swaps: { to: number; from: number }[]
+  /** The card each seat was given back, until play starts. */
+  given: (number | undefined)[]
+  /** Everything played this hand. */
+  seen: number[]
+}
 export interface Table {
   kind: CardKind
   seats: Seat[]
@@ -74,7 +99,8 @@ export interface Table {
   shuffles: number
   /** Rummy: cards laid down, in order */
   melds?: number[][]
-  /** Rummy: the card drawn this turn, undefined until then */
+  teen?: Teen
+  /** Rummy: the card drawn this turn, undefined until then. Teen Do Paanch: the card just taken. */
   drawn?: number
   /** Rummy: it came from the discards */
   taken?: boolean
@@ -110,7 +136,7 @@ function shuffle(cards: number[], seed: string) {
 }
 
 export function deal(kind: CardKind, players: number, seed: string): Table {
-  if (!Number.isInteger(players) || players < cardGames[kind].min || players > 5) throw new Error('Unexpected number of players')
+  if (!Number.isInteger(players) || players < cardGames[kind].min || players > cardGames[kind].max) throw new Error('Unexpected number of players')
   const stock = Array.from({ length: 52 }, (_, i) => i)
   shuffle(stock, seed)
   const seats: Seat[] = Array.from({ length: players }, () => ({ hand: [], up: [], down: [] }))
@@ -118,7 +144,10 @@ export function deal(kind: CardKind, players: number, seed: string): Table {
     kind, seats, stock, pile: [], current: 0, suit: 0, size: 0, leader: 0,
     passed: [], out: [], winners: [], pickups: 0, last: 'Cards dealt', seed, shuffles: 0,
   }
-  if (kind === 'rummy') {
+  if (kind === 'teen') {
+    t.teen = { hand: 0, tricks: [], totals: [0, 0, 0], swaps: [], given: [], seen: [] }
+    dealTeen(t)
+  } else if (kind === 'rummy') {
     for (const s of seats) s.hand = stock.splice(0, players === 2 ? 10 : players === 5 ? 6 : 7)
     t.pile = stock.splice(0, 1)
     t.melds = []
@@ -148,8 +177,12 @@ export type Play =
   | { action: 'meld'; cards: number[] }
   | { action: 'add'; card: number; to: number[] }
   | { action: 'discard'; card: number }
+  | { action: 'trump'; suit: number }
+  | { action: 'give'; card: number }
+  | { action: 'next'; hand: number }
   | { action: 'take' } | { action: 'pass' } | { action: 'draw' }
 
+const givePrefix = '🎲 Gave back '
 export function playText(p: Play) {
   switch (p.action) {
     case 'take': return '🎲 Took the pile'
@@ -157,6 +190,9 @@ export function playText(p: Play) {
     case 'meld': return '🎲 Laid down ' + p.cards.map(face).join(' ')
     case 'add': return '🎲 Added ' + face(p.card) + ' to ' + p.to.map(face).join(' ')
     case 'discard': return '🎲 Discarded ' + face(p.card)
+    case 'trump': return '🎲 Chose ' + suits[p.suit] + ' as trumps'
+    case 'give': return givePrefix + face(p.card)
+    case 'next': return '🎲 Dealt hand ' + (p.hand + 1)
     case 'pass': return '🎲 Passed'
     case 'draw': return '🎲 Drew a card'
     case 'flip': return '🎲 Flipped card ' + (p.slot + 1)
@@ -262,10 +298,115 @@ function playRummy(t: Table, p: Play, legacyMoveId?: string) {
   if (!hand.length) finishRummy(t)
 }
 
+// -------------------------------------------------------- Teen Do Paanch (3-2-5)
+
+/** Tricks a seat needs. The deal moves on one seat each hand, so everyone needs 2, 5 and 3 once. */
+export const teenTarget = (hand: number, seat: number) => [2, 5, 3][(seat - hand + 3) % 3]!
+/** All ten tricks are played, but the next hand isn't dealt yet. */
+export const handDone = (t: Table) => !!t.teen && t.teen.trump !== undefined && t.seats.every(s => !s.hand.length)
+/** Which card of a trick wins, by position. */
+export function trickWinner(cards: number[], trump: number) {
+  const power = (c: number) => rank(c) + (c % 4 === trump ? 100 : c % 4 === cards[0]! % 4 ? 0 : -100)
+  return cards.reduce((top, c, i) => power(c) > power(cards[top]!) ? i : top, 0)
+}
+/** A finished trick stays on the table until the next card is led. */
+export const trick = (t: Table) => t.pile.length === 3 ? [] : t.pile
+
+function dealTeen(t: Table) {
+  const g = t.teen!
+  // From 8 to ace, plus the 7 of hearts and the 7 of spades.
+  t.stock = [18, 19, ...Array.from({ length: 28 }, (_, i) => 20 + i)]
+  shuffle(t.stock, g.hand ? t.seed + ':' + g.hand : t.seed)
+  for (const s of t.seats) s.hand = t.stock.splice(0, 5)
+  delete g.trump
+  g.tricks = [0, 0, 0]
+  g.given = []
+  g.seen = []
+  t.pile = []
+  t.current = t.leader = (g.hand + 1) % 3
+}
+
+/** Take the next card owed, unseen, or start play when nothing is owed. */
+function takeOwed(t: Table) {
+  const g = t.teen!
+  const owed = g.swaps[0]
+  delete t.drawn
+  t.current = owed ? owed.to : (g.hand + 1) % 3
+  if (!owed) return
+  const from = t.seats[owed.from]!.hand
+  const cards = [...from].sort((a, b) => a - b)
+  shuffle(cards, `${t.seed}:${g.hand}:${g.swaps.length}`)
+  t.drawn = cards[0]!
+  from.splice(from.indexOf(t.drawn), 1)
+  t.seats[owed.to]!.hand.push(t.drawn)
+}
+
+function teenOptions(t: Table): Play[] {
+  const g = t.teen!
+  if (handDone(t)) return [{ action: 'next', hand: g.hand + 1 }]
+  if (g.trump === undefined) return suits.map((_, suit) => ({ action: 'trump', suit }))
+  const { hand } = t.seats[t.current]!
+  if (g.swaps.length) return hand.map(card => ({ action: 'give', card }))
+  const led = trick(t)[0]
+  const follow = hand.filter(c => led !== undefined && c % 4 === led % 4)
+  return (follow.length ? follow : hand).map(c => ({ action: 'play', cards: [c] }))
+}
+
+function playTeen(t: Table, p: Play) {
+  const g = t.teen!
+  const { hand } = t.seats[t.current]!
+  if (p.action === 'next') {
+    // Whoever won too many is owed cards by whoever won too few.
+    const over = g.tricks.map((n, i) => n - teenTarget(g.hand, i))
+    g.swaps = []
+    over.forEach((_, to) => over.forEach((_, from) => {
+      while (over[to]! > 0 && over[from]! < 0) {
+        g.swaps.push({ to, from })
+        over[to]!--
+        over[from]!++
+      }
+    }))
+    g.hand++
+    dealTeen(t)
+  } else if (p.action === 'trump') {
+    g.trump = p.suit
+    for (const s of t.seats) s.hand.push(...t.stock.splice(0, 5))
+    takeOwed(t)
+  } else if (p.action === 'give') {
+    const { from } = g.swaps.shift()!
+    hand.splice(hand.indexOf(p.card), 1)
+    t.seats[from]!.hand.push(p.card)
+    g.given[from] = p.card
+    t.last = 'Swapped a card'
+    takeOwed(t)
+  } else if (p.action === 'play') {
+    const c = p.cards[0]!
+    if (!trick(t).length) {
+      t.pile = []
+      t.leader = t.current
+    }
+    g.given = []
+    hand.splice(hand.indexOf(c), 1)
+    t.pile.push(c)
+    g.seen.push(c)
+    t.current = (t.current + 1) % 3
+    if (t.pile.length < 3) return
+    t.current = (t.leader + trickWinner(t.pile, g.trump!)) % 3
+    g.tricks[t.current]!++
+    if (!handDone(t)) return
+    g.totals = g.totals.map((n, i) => n + g.tricks[i]!)
+    t.current = (g.hand + 1) % 3 // the next dealer
+    if (g.hand < 2) return
+    t.out = [0, 1, 2].sort((a, b) => g.totals[b]! - g.totals[a]! || a - b)
+    t.winners = t.out.filter(i => g.totals[i] === g.totals[t.out[0]!])
+  }
+}
+
 // Generate every legal action. Replay uses exactly the same options as the UI.
 export function options(t: Table): Play[] {
   if (t.winners.length) return []
   if (t.kind === 'rummy') return rummyOptions(t)
+  if (t.kind === 'teen') return teenOptions(t)
   const seat = t.seats[t.current]!
   const cards = source(seat)
   if (cards === seat.down) return cards.map((_, slot) => ({ action: 'flip', slot }))
@@ -333,6 +474,10 @@ export function applyPlay(t: Table, text: string, legacyMoveId?: string): boolea
   t.last = text.slice(3)
   if (t.kind === 'rummy') {
     playRummy(t, p, legacyMoveId)
+    return true
+  }
+  if (t.kind === 'teen') {
+    playTeen(t, p)
     return true
   }
   if (p.action === 'pass') {
@@ -411,6 +556,7 @@ export const dealText = (joins: string[], share: string) => legacyDealText(joins
 export function displayMove(text: string) {
   if (text.startsWith('🎲 Dealt cards for ')) return text.split(' · Seats ')[0]!
   if (text.startsWith(joinPrefix)) return legacyJoin
+  if (text.startsWith(givePrefix)) return '🎲 Gave back a card' // only those two know which
   return text
 }
 
@@ -444,13 +590,13 @@ export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' |
       const share = m.text.slice(joinPrefix.length)
       if (!validShare(m.from, r.id, share)) continue
       joins.set(m.id, { round: r, pub: m.from, share })
-      if (r.players.includes(m.from) || r.players.length >= 5) continue
+      if (r.players.includes(m.from) || r.players.length >= cardGames[r.kind].max) continue
       r.players.push(m.from)
     } else if (!r.table) {
       if (m.from !== r.players[0] || m.text.length > 400) continue
       const [, seats, seed] = m.text.split(/ · (?:Seats|Seed) /)
       const ids = seats?.split(' ')
-      if (!ids || ids.length < cardGames[r.kind].min - 1 || ids.length > 4 || m.replyTo.id !== ids.at(-1)) continue
+      if (!ids || ids.length < cardGames[r.kind].min - 1 || ids.length > cardGames[r.kind].max - 1 || m.replyTo.id !== ids.at(-1)) continue
       const legacy = seed === undefined && legacyDealText(ids) === m.text
       const shares: string[] = []
       if (!legacy) {

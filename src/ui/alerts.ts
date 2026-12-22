@@ -1,4 +1,5 @@
 import { canMove, canPlay, gameOver, isCardRound, myTurn, type RoomGame } from '../messaging/games'
+import { cardGames } from '../messaging/cards'
 import { snapOver } from '../messaging/drawing'
 import { challenge } from '../messaging/media'
 import type { RoomView } from '../messaging/view'
@@ -10,13 +11,16 @@ let seen: Set<string> | undefined
 const seenGames = () => seen ??= new Set(JSON.parse(localStorage.getItem(KEY) ?? '[]') as string[])
 
 /** An empty seat in a game someone else started. */
-const openSeat = (r: RoomGame, self: string) => !gameOver(r) && !isCardRound(r) && r.players.length === 1 &&
-  r.players[0] !== self && ('position' in r ? canMove(r, self) : canPlay(r, self))
-export const wantsYou = (r: RoomGame, self: string) => myTurn(r, self) || openSeat(r, self)
+const openSeat = (r: RoomGame, self: string) => !r.players.includes(self) && !gameOver(r) &&
+  (isCardRound(r) ? !r.table && r.players.length < cardGames[r.kind].max :
+    r.players.length === 1 && ('position' in r ? canMove(r, self) : canPlay(r, self)))
+/** Invitations nobody took up for a week stop asking. */
+const recent = (room: RoomView, r: RoomGame) => (room.messages.find(m => m.id === r.id)?.ts ?? 0) + week > Date.now()
+export const wantsYou = (room: RoomView, r: RoomGame, self: string) => myTurn(r, self) || (openSeat(r, self) && recent(room, r))
 
 function invites(room: RoomView, self: string) {
-  return [...[...room.rounds.values()].filter(r => openSeat(r, self)).map(r => r.id),
-    ...room.snaps.filter(s => challenge(s.mode) && s.from !== self && !snapOver(s, room.notes.get(s.id)) &&
+  return [...[...room.rounds.values()].filter(r => openSeat(r, self) && recent(room, r)).map(r => r.id),
+    ...room.snaps.filter(s => challenge(s.mode) && s.from !== self && s.ts + week > Date.now() && !snapOver(s, room.notes.get(s.id)) &&
       !room.notes.get(s.id)?.some(n => n.from === self) && !room.snaps.some(x => x.replyTo === s.id && x.from === self)).map(s => s.id)]
 }
 

@@ -207,6 +207,13 @@ export function myTurn(r: RoomGame, self: string) {
   if (isCardRound(r)) return r.table ? r.players[r.table.current] === self : r.players[0] === self && r.players.length >= cardGames[r.kind].min
   return r.players[turn(r)] === self
 }
+/** Whether a move is worth a notification: only to whoever plays next, or to everyone when it ends the game. */
+export function callsFor(room: { byMessage: GameIndex['byMessage']; gameLog: Map<string, MessageView[]> } | undefined, id: string, pub: string) {
+  const r = room?.byMessage.get(id)
+  // A move or join that didn't count changes nothing for anyone.
+  if (!r && room && [...room.gameLog.values()].some(log => log.some(m => m.id === id))) return false
+  return !r || r.id === id || gameOver(r) || myTurn(r, pub)
+}
 export function gameStatus(r: RoomGame, self: string, name: (pub: string) => string) {
   if ('position' in r) {
     const { side, result, check, forced } = r.position
@@ -221,7 +228,7 @@ export function gameStatus(r: RoomGame, self: string, name: (pub: string) => str
   }
   if (isCardRound(r)) {
     const t = r.table
-    if (!t) return r.players.length + ' of 5 seats · ' + (r.players.length < cardGames[r.kind].min ? 'Need ' + (cardGames[r.kind].min - r.players.length) + ' more' : 'Ready to deal')
+    if (!t) return r.players.length + ' of ' + cardGames[r.kind].max + ' seats · ' + (r.players.length < cardGames[r.kind].min ? 'Need ' + (cardGames[r.kind].min - r.players.length) + ' more' : 'Ready to deal')
     if (t.winners.length) return t.winners.map(i => name(r.players[i]!)).join(' & ') + (t.winners.length > 1 ? ' tied' : ' won!')
     return myTurn(r, self) ? 'Your turn' : 'Waiting for ' + name(r.players[t.current]!)
   }

@@ -5,18 +5,24 @@ import {
 } from '../../messaging/cards'
 import { gameStatus } from '../../messaging/games'
 import { Button } from './common'
+import { TeenTable, type Face } from './TeenTable'
 
 type Name = (pub: string) => string
 
 
-export function CardTable({ round: r, self, name, busy, send, seed }: {
+export function CardTable({ round: r, self, name, busy, send, seed, avatar, again, solo }: {
   round: CardRound
   self: string
   name: Name
   busy: boolean
   send: (text: string, parent: string) => void
   seed: (round: string) => string
+  avatar?: (pub: string) => Face
+  /** Start another game */
+  again?: () => void
+  solo?: boolean
 }) {
+  if (r.kind === 'teen') return <TeenTable round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} solo={solo} />
   const t = r.table
   const seat = r.players.indexOf(self)
   const tip = r.moves.at(-1) ?? r.id
@@ -55,7 +61,7 @@ export function CardTable({ round: r, self, name, busy, send, seed }: {
             <div className="mb-3 flex justify-center -space-x-2" aria-hidden>
               {[44, 46, 45].map(c => <span key={c} className="first:-rotate-12 last:rotate-12"><Card c={c} /></span>)}
             </div>
-            <p className="text-sm">{cardGames[r.kind].min}–5 players · Host deals</p>
+            <p className="text-sm">{cardGames[r.kind].min}–{cardGames[r.kind].max} players · Host deals</p>
           </div>
         ) : done ? (
           <ol className="mt-3 border-t border-white/20 pt-2">
@@ -91,7 +97,7 @@ export function CardTable({ round: r, self, name, busy, send, seed }: {
           {seat === 0 ? (
             <Button className="w-full" disabled={busy || r.players.length < cardGames[r.kind].min}
               onClick={() => send(dealText(r.moves, seed(r.id)), tip)}>Deal cards</Button>
-          ) : seat < 0 && r.players.length < 5 ? (
+          ) : seat < 0 && r.players.length < cardGames[r.kind].max ? (
             <Button className="w-full" disabled={busy} onClick={() => send(joinText(seed(r.id)), r.id)}>Join table</Button>
           ) : <p className="text-center text-sm">{seat < 0 ? 'Table full · Watching' : 'Waiting for the host to deal'}</p>}
           <p className="mt-3 text-xs text-slate-600 dark:text-slate-300">

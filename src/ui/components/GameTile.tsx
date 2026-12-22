@@ -3,7 +3,7 @@ import { games } from '../../messaging/games'
 import { soloName, type SoloGame } from '../../messaging/solo'
 import { Token } from './StrategyBoard'
 
-const suit: Record<CardKind, [string, string]> = { rummy: ['♥', '7'], palace: ['♠', '10'], presidents: ['♣', 'A'], eights: ['♠', '8'] }
+const suit: Record<CardKind, [string, string]> = { teen: ['♠', '5'], rummy: ['♥', '7'], palace: ['♠', '10'], presidents: ['♣', 'A'], eights: ['♠', '8'] }
 
 function Picture({ game: g }: { game: SoloGame }) {
   if (g === 'chess' || g === 'checkers') return (
@@ -35,7 +35,7 @@ export function GameTile({ game: g, solo, note, disabled, onClick }: {
       <span>
         <span className="block leading-tight font-semibold">{soloName(g)}</span>
         <span className={`mt-0.5 block text-xs ${note ? 'font-bold text-brand-700 dark:text-brand-100' : 'text-slate-600 dark:text-slate-300'}`}>
-          {note ?? (solo ? cards ? 'Cards' : 'Board' : cards ? `${cards.min}–5 players` : '2 players')}
+          {note ?? (solo ? cards ? 'Cards' : 'Board' : cards ? cards.min === cards.max ? `${cards.min} players` : `${cards.min}–${cards.max} players` : '2 players')}
         </span>
       </span>
     </button>

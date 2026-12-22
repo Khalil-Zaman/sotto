@@ -44,7 +44,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
     }
   }
   const status = (r: RoomGame) => gameStatus(r, self, name)
-  const ordered = [...rounds.values()].reverse().sort((a, b) => Number(wantsYou(b, self)) - Number(wantsYou(a, self)))
+  const ordered = [...rounds.values()].reverse().sort((a, b) => Number(wantsYou(room, b, self)) - Number(wantsYou(room, a, self)))
   const challenges = room.snaps.filter(s => challenge(s.mode)).reverse()
   const section = (done: boolean) => {
     const matches = ordered.filter(r => gameOver(r) === done)
@@ -54,7 +54,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
       <h3 className="mb-1 text-lg font-bold">{done ? 'Finished' : 'Playing now'}</h3>
       {matches.map(r => (
         <button key={r.id} className="mb-2 block w-full rounded-2xl bg-white px-4 py-3 text-left shadow-sm dark:bg-ink-800" onClick={() => select(r.id)}>
-          <span className="flex items-center gap-2 font-semibold">{wantsYou(r, self) && <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-red-600" />}<span className="truncate">{gameName(r)} · {r.players.map(name).join(' vs ')}</span></span>
+          <span className="flex items-center gap-2 font-semibold">{wantsYou(room, r, self) && <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-red-600" />}<span className="truncate">{gameName(r)} · {r.players.map(name).join(' vs ')}</span></span>
           <span className="text-sm text-brand-700 dark:text-brand-100">{status(r)}
           </span>
         </button>
@@ -97,14 +97,15 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
     </Panel>
   )
   return (
-    <Sheet full open title={gameName(round)} onClose={close}>
+    <Sheet full dark={isCardRound(round) && round.kind === 'teen'} open title={gameName(round)} onClose={close}>
       <div className="text-slate-900 dark:text-slate-100">
         {round && isCardRound(round) ? (
           <>
-            <CardTable round={round} self={self} name={name} busy={busy} send={send} seed={id => engine.cardSeed(id)} />
+            <CardTable round={round} self={self} name={name} busy={busy} send={send} seed={id => engine.cardSeed(id)}
+              avatar={pub => room.members.find(m => m.pub === pub)} again={() => void send(cardInvite(round.kind))} />
             <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
               <button className="py-3" onClick={() => select('')}>All games</button>
-              {!!round.table?.winners.length && <button disabled={busy} onClick={() => void send(cardInvite(round.kind))}>Play again</button>}
+              {round.kind !== 'teen' && !!round.table?.winners.length && <button disabled={busy} onClick={() => void send(cardInvite(round.kind))}>Play again</button>}
             </div>
           </>
         ) : round && 'position' in round ? (

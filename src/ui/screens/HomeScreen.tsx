@@ -1,6 +1,7 @@
 import { provider } from '../../app/mailConfig'
 import { useState } from 'react'
 import type { RoomView } from '../../messaging/view'
+import { displayMove } from '../../messaging/cards'
 import { alerts } from '../alerts'
 import { useSnapshot } from '../context'
 import { formatListTime } from '../format'
@@ -126,7 +127,7 @@ function ConversationRow({ room, pending }: { room: RoomView; pending: number })
               )}
               <span className="truncate">
                 {last
-                  ? `${last.mine ? 'You: ' : lastSender && others.length > 1 ? lastSender.name + ': ' : ''}${last.text}`
+                  ? `${last.mine ? 'You: ' : lastSender && others.length > 1 ? lastSender.name + ': ' : ''}${displayMove(last.text)}`
                   : 'No messages yet. Share the invite link.'}
               </span>
             </span>

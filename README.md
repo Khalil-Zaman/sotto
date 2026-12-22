@@ -80,10 +80,11 @@ wins. The drawer can accept a near miss or reveal the word. Any member can draw 
 you like. The host picks the winning entry.
 
 Open **Games** in a room. For **3–5 players**, start a card table. Friends tap the invitation in
-chat and choose **Join table**. Rummy also works with two. When everyone is seated, the host taps **Deal cards**.
+chat and choose **Join table**. Rummy also works with two, and Teen Do Paanch needs exactly three. When everyone is seated, the host taps **Deal cards**.
 
 | Game | How to play |
 | --- | --- |
+| Teen Do Paanch (3-2-5) | Exactly three players. Win the 2, 3 or 5 tricks you need. The player who needs five picks trumps. Win extra and you take cards from whoever fell short. Most tricks after three hands wins. |
 | Rummy | Draw from the deck or take the top discard, lay down sets and runs, add to anything on the table, then discard. First to empty their hand wins. Two to five players. |
 | Palace | Play equal or higher cards, then clear your face-up and blind cards. Twos reset and tens burn. With two players left every third pickup burns the pile to keep play moving. |
 | Presidents | Beat the previous set with the same number of higher cards or pass until the pile clears. First out becomes President. Each round starts fresh. |

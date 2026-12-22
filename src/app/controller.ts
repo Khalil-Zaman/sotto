@@ -2,6 +2,7 @@
  * AppController: glue between storage, one RoomEngine per conversation and the
  * React UI. Exposes an immutable snapshot for useSyncExternalStore.
  */
+import { callsFor } from '../messaging/games'
 import { localDevice, ownerKey } from '../crypto/devices'
 import { receiverKey } from '../crypto/transfer'
 import { makeTransfer, readTransfer } from './transfer'
@@ -418,10 +419,12 @@ export class AppController {
 
   // ------------------------------------------------------ notifications
 
-  private pushInfo(id: string) {
+  private async pushInfo(id: string) {
+    await this.refreshView(id) // whose turn it is, after the move just made
     const view = this.views.get(id)
     const group = (view?.members.length ?? 0) > 2 && view?.hasExplicitTitle
     return { name: this.self.profile.name, title: group ? view!.title : undefined,
+      calls: (pub: string, event: string) => callsFor(this.views.get(id), event, pub),
       skip: (pub: string) => !!view?.members.find((m) => m.pub === pub)?.inactive }
   }
 
@@ -519,6 +522,8 @@ export class AppController {
     if (document.visibilityState === 'visible' || this.notifications() !== 'on' || !e.inner ||
         (e.type !== 'chat' && e.type !== 'snap')) return
     if (e.type === 'snap' && ![undefined, this.self.identity.publicKey].includes((e.inner.body as SnapBody).to)) return
+    await this.refreshView(id)
+    if (!callsFor(this.views.get(id), e.id, this.self.identity.publicKey)) return
     const view = this.views.get(id)
     const name = view?.members.find((m) => m.pub === e.from)?.name ?? 'Someone'
     await showNotice(await navigator.serviceWorker.ready, id, name,
