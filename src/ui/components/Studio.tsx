@@ -225,7 +225,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
       {recording && <p role="timer">Recording · {seconds}s</p>}
       {recording && <Button variant="danger" className="w-full" onClick={() => recorder.current?.stop()}>Stop recording</Button>}
       {clip && !recording && <Clip blob={clip} />}
-      <canvas ref={canvas} aria-label="Drawing canvas" className={ready && !clip && !recording ? 'mx-auto block max-h-[38dvh] max-w-full touch-none rounded-xl border border-slate-300 bg-white' : 'hidden'}
+      <canvas ref={canvas} aria-label="Drawing canvas" className={ready && !clip && !recording ? `mx-auto block ${game ? 'max-h-[58dvh]' : 'max-h-[38dvh]'} max-w-full touch-none rounded-xl border border-slate-300 bg-white` : 'hidden'}
         onPointerDown={e => ink(e, true)} onPointerMove={e => ink(e, false)}
         onLostPointerCapture={() => { drawing.current = false }} />
       {!clip && ready && !recording && <>

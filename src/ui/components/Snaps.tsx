@@ -35,7 +35,7 @@ export function Snaps({ room, engine, page, select }: {
   const title = 'create' in page ? challenge(page.create) ? modeName[page.create] : page.create === 'story' ? 'Add to story' : 'New snap' :
     current ? name(current.from) + ' · ' + visibility(current) : 'Snaps'
   return (
-    <Sheet open title={title} onClose={close}>
+    <Sheet full={'create' in page ? challenge(page.create) : !!current && challenge(current.mode)} open title={title} onClose={close}>
       <div className="text-slate-900 dark:text-white">
         {'create' in page ? (
           <Studio key={page.create} room={room} recipient={page.recipient} initial={page.create} engine={engine} replyTo={page.replyTo}

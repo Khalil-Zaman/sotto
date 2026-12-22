@@ -114,16 +114,18 @@ export function Button({
   )
 }
 
-/** Bottom sheet on phones, centred dialog on larger screens. */
+/** Bottom sheet on phones, centred dialog on larger screens. `full` covers the whole screen, for games. */
 export function Sheet({
   open,
   onClose,
   title,
+  full,
   children,
 }: {
   open: boolean
   onClose: () => void
   title: string
+  full?: boolean
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -139,6 +141,8 @@ export function Sheet({
       prev?.focus?.()
     }
   }, [open, onClose])
+  // Opening a game from far down the list starts at its top.
+  useEffect(() => { ref.current?.scrollTo(0, 0) }, [title, full])
   if (!open) return null
   return (
     <div className="anim-fade fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center" onClick={onClose}>
@@ -149,9 +153,9 @@ export function Sheet({
         aria-label={title}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="anim-sheet pb-safe max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl bg-white shadow-2xl outline-none sm:max-w-md sm:rounded-3xl dark:bg-ink-800"
+        className={`pb-safe w-full overflow-y-auto bg-white outline-none dark:bg-ink-800 ${full ? 'h-app' : 'anim-sheet max-h-[90dvh] rounded-t-3xl shadow-2xl sm:max-w-md sm:rounded-3xl'}`}
       >
-        <div className="sticky top-0 z-10 flex items-center justify-between bg-white/95 px-5 pt-4 pb-2 backdrop-blur dark:bg-ink-800/95">
+        <div className={`sticky top-0 z-10 flex items-center justify-between bg-white/95 px-5 pb-2 backdrop-blur dark:bg-ink-800/95 ${full ? 'pt-[max(0.5rem,env(safe-area-inset-top))]' : 'pt-4'}`}>
           <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">{title}</h2>
           <button
             data-close
@@ -163,7 +167,7 @@ export function Sheet({
             <CloseIcon size={20} />
           </button>
         </div>
-        <div className="px-5 pb-6">{children}</div>
+        <div className={full ? 'pl-safe pr-safe' : ''}><div className={`pb-6 ${full ? 'game-stage mx-auto max-w-2xl px-3' : 'px-5'}`}>{children}</div></div>
       </div>
     </div>
   )

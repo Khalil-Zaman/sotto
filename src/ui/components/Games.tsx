@@ -73,7 +73,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
     return s.from === self ? 'Waiting for guesses' : 'Your guess · ' + d.letters.join(' + ') + ' letters'
   }
   return (
-    <Sheet open={active !== null} title={round ? gameName(round) : 'Room games'} onClose={close}>
+    <Sheet full={!!round} open={active !== null} title={round ? gameName(round) : 'Room games'} onClose={close}>
       <div className="text-slate-900 dark:text-slate-100">
         {round && isCardRound(round) ? (
           <>
@@ -149,7 +149,7 @@ export function Board({ round: r, enabled, play }: { round: Round; enabled: bool
   const four = r.kind === 'four'
   const { width, height } = games[r.kind]
   return (
-    <div className={`mx-auto grid gap-1 rounded-2xl bg-ink-700 p-2 ${four ? 'grid-cols-7' : 'max-w-72 grid-cols-3'}`}>
+    <div className={`mx-auto grid gap-1 game-board rounded-2xl bg-ink-700 p-2 ${four ? 'grid-cols-7' : 'grid-cols-3'}`}>
       {Array.from({ length: four ? width : 9 }, (_, n) => {
         const i = target(r, n)
         const indices = four ? Array.from({ length: height }, (_, y) => n + y * width) : [n]

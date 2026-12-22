@@ -51,6 +51,17 @@ export function App() {
     return () => window.removeEventListener('hashchange', handle)
   }, [snap.phase, controller, unnamed])
 
+  useEffect(() => {
+    let tried = false
+    const tap = () => {
+      if (tried || controller.notifications() !== 'off' || !controller.getSnapshot().rooms.length) return
+      tried = true
+      controller.defaultNotifications()
+    }
+    window.addEventListener('click', tap)
+    return () => window.removeEventListener('click', tap)
+  }, [controller])
+
   // A tapped notification reuses this window.
   useEffect(() => {
     const open = (e: MessageEvent) => {

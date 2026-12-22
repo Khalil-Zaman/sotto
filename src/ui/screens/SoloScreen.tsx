@@ -33,7 +33,7 @@ export function SoloScreen({ game }: { game?: SoloGame }) {
         <h1 className="flex-1 truncate px-1 text-lg font-semibold">{game ? soloName(game) : 'Play the computer'}</h1>
       </TopBar>
       <main className="pl-safe pr-safe pb-safe flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-md px-4 py-4">
+        <div className={`mx-auto px-3 py-4 ${game ? 'max-w-2xl' : 'max-w-md'}`}>
           {game ? <Play game={game} /> : list.map(g => {
             const saved = load(g)
             const round = saved?.moves.length ? soloRound(saved) : undefined

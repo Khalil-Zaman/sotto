@@ -117,6 +117,8 @@ body {
 .dark .room-nav button[aria-current] { color: #99f6e4; }
 .dark .studio-button, .dark .room-input { background: #1a2c30; }
 
+/* As big as the screen allows, leaving room for the status and controls. */
+.game-board { width: min(100%, max(16rem, calc(100dvh - 17rem))); }
 .strategy-board {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));

@@ -76,7 +76,7 @@ export function StrategyBoard({ round, self, name, busy, send }: {
       ))}
     </div>
     <p className="my-3 text-center font-bold" role="status">{status}</p>
-    <div className="strategy-board" role="group" aria-label={kind === 'chess' ? 'Chess board' : 'Checkers board'}>
+    <div className="strategy-board game-board mx-auto" role="group" aria-label={kind === 'chess' ? 'Chess board' : 'Checkers board'}>
       {pos.cells.map((_, n) => {
         const i = flipped ? 63 - n : n
         const p = pos.cells[i]!

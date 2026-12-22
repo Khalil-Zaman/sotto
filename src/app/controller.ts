@@ -27,6 +27,8 @@ import type { Profile, RoomRecord, SelfRecord, Settings, Store, StoredEvent } fr
 import type { Invite } from './invite'
 import { needsName, randomProfile } from './names'
 
+const notificationsOff = 'sotto.notifications-off'
+
 export type Phase = 'loading' | 'ready' | 'other-tab' | 'taken-over' | 'paused' | 'moved' | 'error'
 
 export interface StorageInfo {
@@ -431,6 +433,7 @@ export class AppController {
 
   /** Must start from a tap: browsers ignore permission requests otherwise. */
   async enableNotifications() {
+    localStorage.removeItem(notificationsOff)
     if (await Notification.requestPermission() !== 'granted') {
       this.publish()
       return
@@ -443,9 +446,20 @@ export class AppController {
   }
 
   async disableNotifications() {
+    localStorage.setItem(notificationsOff, '1')
     const registration = await navigator.serviceWorker.getRegistration()
     await (await registration?.pushManager.getSubscription())?.unsubscribe()
     await this.savePush(undefined)
+  }
+
+  /**
+   * On unless someone turned them off. The phone itself asks, and only after a
+   * tap, so this runs from the first one once there is a chat to hear about.
+   */
+  defaultNotifications() {
+    if (this.snap.phase !== 'ready' || !this.engines.size || this.notifications() !== 'off' ||
+        localStorage.getItem(notificationsOff)) return
+    void this.enableNotifications().catch(() => undefined)
   }
 
   private async subscribePush() {

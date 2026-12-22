@@ -41,7 +41,7 @@ test('a closed app gets a notification with the message, and its chat has the me
 
   await openInvite(b, await createChat(a.page))
   await b.page.goto('./#/')
-  await b.page.getByRole('button', { name: 'Turn on', exact: true }).click()
+  await b.page.getByRole('button', { name: 'Settings and profile' }).click() // any tap: they're on by default
   await expect(b.page.getByText('Notifications are off')).toHaveCount(0)
   await b.page.goto('./#/settings')
   await expect(b.page.getByRole('switch', { name: /New messages/ })).toBeChecked()
@@ -100,6 +100,12 @@ test('a closed app gets a notification with the message, and its chat has the me
 
   await b.page.goto('./#/settings')
   await b.page.getByText('New messages', { exact: true }).click()
+  await expect(b.page.getByRole('switch', { name: /New messages/ })).not.toBeChecked()
+  // Turned off stays off.
+  await b.page.reload()
+  await b.page.getByRole('button', { name: 'Back', exact: true }).click()
+  await b.page.goto('./#/settings')
+  await b.page.waitForTimeout(500)
   await expect(b.page.getByRole('switch', { name: /New messages/ })).not.toBeChecked()
   await b.context.close()
 })

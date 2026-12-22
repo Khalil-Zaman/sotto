@@ -31,6 +31,11 @@ This moves all rooms together, including game history and pending messages. The 
 prepare a fresh one from the paused browser. Cancel only if you haven't imported, and delete
 any saved files before resuming. A transfer can't merge two profiles or undo a duplicate join.
 
+### Play
+
+Open **Games** in a chat to play together, or **Play the computer** on the first screen to play on your
+own. Solo games stay on your device.
+
 ### Share a snap
 
 Tap the camera beside the message box or open **Snaps**. Take or choose a photo, draw on it,
@@ -38,7 +43,7 @@ add stickers and a caption, record a voice note (30 seconds) or capture a short 
 The media limit is about 1 MB. Camera capture and supported audio/video formats depend on the device.
 Use **Reply** on a chat message, then tap the camera to attach a photo reply.
 
-Choose the whole room or a particular device under **Audience**. A direct snap needs that person's
+Snaps appear in the chat. Choose everyone or one person under **Who can see it**. A direct snap needs that person's
 updated device to have published its inbox key. The media and caption receive an extra, forward-secret
 layer of encryption. The app rotates inbox keys daily and removes old keys after eight days.
 If the recipient has been away for about a week, Sotto may ask you to wait for a fresh inbox key.
@@ -47,11 +52,11 @@ the unsent draft. Other members can relay them and see who sent what kind of sna
 and reactions. Only the sender learns when a private snap is opened. Check safety codes in room
 details before choosing a device.
 
-**View once** allows a single opening per recipient. **10 seconds** also closes the viewer after
-ten seconds. Both expire after 24 hours. **24 hours** allows repeat views until expiry. **Keep**
+**One look** allows a single opening per recipient. **10 seconds** also closes the viewer after
+ten seconds. Both expire after 24 hours. **24 hours** allows repeat views until expiry. **Keep in chat** shows the photo in the chat and
 follows normal room history retention and is available only for the whole room. Selecting a private
-recipient changes Keep to 24 hours. Previously saved private snaps that use rotating keys can only
-be viewed while the relevant keys are still available. **Room story** shares a moment with the whole room for 24 hours.
+recipient changes Keep in chat to 24 hours. Previously saved private snaps that use rotating keys can only
+be viewed while the relevant keys are still available. **Story** shares a moment with the whole room for 24 hours.
 Opening a snap publishes an opening receipt even if chat read receipts are disabled. For a room
 snap the whole room sees it. For a private snap only the sender does.
 
