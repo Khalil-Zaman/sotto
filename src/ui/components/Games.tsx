@@ -3,10 +3,13 @@ import type { RoomEngine } from '../../messaging/engine'
 import type { RoomView } from '../../messaging/view'
 import { boardNames, type BoardKind } from '../../protocol/boards'
 import { navigate } from '../router'
-import { GameTile } from './GameTile'
+import { botFace, fullTable, GameTile } from './GameTile'
 import { StrategyBoard } from './StrategyBoard'
-import { boardInvite, games, kinds, invitation, gameName, isCardRound, type RoomGame, gameStatus, gameOver, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
-import { cardKinds, cardInvite } from '../../messaging/cards'
+import { boardInvite, games, invitation, type Kind, gameName, isCardRound, type RoomGame, gameStatus, gameOver, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
+import { cardGames, cardInvite, type CardKind } from '../../messaging/cards'
+import { botName } from '../../messaging/ludo'
+import { allGames, findGames, isChallenge, type AnyGame } from '../gameSearch'
+import { GameSearch } from './GameSearch'
 import { CardTable } from './CardTable'
 import { Thread } from './Thread'
 import { challenge, challengeNames, mediaLabel, type Challenge } from '../../messaging/media'
@@ -26,19 +29,28 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
   const close = () => select(null)
   useEffect(() => { if (!active) seeGames(room) }, [active, room])
   const [busy, setBusy] = useState(false)
+  const [query, setQuery] = useState('')
+  const [more, setMore] = useState(false)
+  const [ludo, setLudo] = useState(false)
+  const [all, setAll] = useState(false)
   const [error, setError] = useState(false)
   const self = room.members.find(m => m.isSelf)!.pub
-  const name = (pub: string) => pub === self ? 'You' : room.members.find(m => m.pub === pub)?.name ?? 'Someone'
+  const name = (pub: string) => pub === self ? 'You' : botName(pub) ?? room.members.find(m => m.pub === pub)?.name ?? 'Someone'
   const round = rounds.get(active ?? '')
   const send = async (text: string, parent?: string) => {
-    if (busy) return
+    if (busy) return false
     setBusy(true)
     setError(false)
     try {
       const event = await engine.sendChat(text, parent)
-      if (!parent) select(event.id)
+      if (!parent) {
+        setQuery('')
+        select(event.id)
+      }
+      return true
     } catch {
       setError(true)
+      return false
     } finally {
       setBusy(false)
     }
@@ -50,21 +62,29 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
     const matches = ordered.filter(r => gameOver(r) === done)
     const creative = challenges.filter(s => snapOver(s, room.notes.get(s.id)) === done)
     if (!matches.length && !creative.length) return null
-    return <section className="mb-6">
-      <h3 className="mb-1 text-lg font-bold">{done ? 'Finished' : 'Playing now'}</h3>
-      {matches.map(r => (
+    const rows = [
+      ...matches.map(r => (
         <button key={r.id} className="mb-2 block w-full rounded-2xl bg-white px-4 py-3 text-left shadow-sm dark:bg-ink-800" onClick={() => select(r.id)}>
           <span className="flex items-center gap-2 font-semibold">{wantsYou(room, r, self) && <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-red-600" />}<span className="truncate">{gameName(r)} · {r.players.map(name).join(' vs ')}</span></span>
           <span className="text-sm text-brand-700 dark:text-brand-100">{status(r)}
           </span>
         </button>
-      ))}
-      {creative.map(s => (
+      )),
+      ...creative.map(s => (
         <button key={s.id} className="mb-2 block w-full truncate rounded-2xl bg-white px-4 py-3 text-left shadow-sm dark:bg-ink-800" onClick={() => view(s.id)}>
           <span className="block truncate font-semibold">{mediaLabel(s)} · {name(s.from)}</span>
           <span className="text-sm text-brand-700 dark:text-brand-100">{challengeText(s)}</span>
         </button>
-      ))}
+      )),
+    ]
+    if (done) return <details className="mb-6">
+      <summary className="min-h-11 cursor-pointer py-2 font-semibold">Finished · {rows.length}</summary>
+      {rows}
+    </details>
+    return <section className="mb-6">
+      <h2 className="mb-2 text-lg font-bold">Playing now</h2>
+      {more ? rows : rows.slice(0, 3)}
+      {rows.length > 3 && <button className="min-h-11 font-semibold text-brand-700 dark:text-brand-100" onClick={() => setMore(!more)}>{more ? 'Show fewer' : `Show all ${rows.length}`}</button>}
     </section>
   }
   const challengeText = (s: RoomView['snaps'][number]) => {
@@ -73,39 +93,60 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
     if (d.over) return d.winner ? name(d.winner) + ' guessed ' + (d.word ?? 'it') : 'It was ' + d.word
     return s.from === self ? 'Waiting for guesses' : 'Your guess · ' + d.letters.join(' + ') + ' letters'
   }
+  const start = (g: AnyGame) => {
+    if (isChallenge(g)) {
+      setQuery('')
+      return create(g)
+    }
+    if (g === 'ludo') return setLudo(true)
+    void send(Object.hasOwn(cardGames, g) ? cardInvite(g as CardKind) : Object.hasOwn(boardNames, g) ? boardInvite(g as BoardKind) : invitation(g as Kind))
+  }
+  const matches = findGames(allGames, query)
+  const found = query.trim() || all ? matches : matches.slice(0, 6)
   if (!round) return (
     <Panel title="Games">
-      {section(false)}
-      <h2 className="mb-3 text-lg font-bold">Start a game</h2>
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {(['draw', 'caption', 'hunt'] as const).map((k, i) => (
-          <button key={k} className="game-tile" onClick={() => create(k)}>
-            <span aria-hidden className="grid size-[60px] place-items-center rounded-xl bg-amber-100 text-3xl dark:bg-amber-500/20">{['🎨', '💬', '🔎'][i]}</span>
+      <GameSearch value={query} change={setQuery} />
+      {!query.trim() && section(false)}
+      <h2 className="mb-3 text-lg font-bold">{query.trim() ? 'Results' : 'Start a game'}</h2>
+      {found.length > 0 ? <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {found.map(g => isChallenge(g) ? (
+          <button key={g} className="game-tile" onClick={() => start(g)}>
+            <span aria-hidden className="grid size-[60px] place-items-center rounded-xl bg-amber-100 text-3xl dark:bg-amber-500/20">{{ draw: '🎨', caption: '💬', hunt: '🔎' }[g]}</span>
             <span>
-              <span className="block leading-tight font-semibold">{challengeNames[k]}</span>
+              <span className="block leading-tight font-semibold">{challengeNames[g]}</span>
               <span className="mt-0.5 block text-xs text-slate-600 dark:text-slate-300">Everyone</span>
             </span>
           </button>
-        ))}
-        {kinds.map(k => <GameTile key={k} game={k} disabled={busy} onClick={() => void send(invitation(k))} />)}
-        {(Object.keys(boardNames) as BoardKind[]).map(k => <GameTile key={k} game={k} disabled={busy} onClick={() => void send(boardInvite(k))} />)}
-        {cardKinds.map(k => <GameTile key={k} game={k} disabled={busy} onClick={() => void send(cardInvite(k))} />)}
-      </div>
-      <Button variant="secondary" className="mb-6 w-full" onClick={() => navigate({ name: 'solo' })}>Play the computer instead</Button>
-      {section(true)}
+        ) : <GameTile key={g} game={g} disabled={busy} onClick={() => start(g)} />)}
+      </div> : <p className="mb-6 text-slate-600 dark:text-slate-300">No game called “{query.trim()}”.</p>}
+      {!query.trim() && <>
+        {!all && <Button variant="secondary" className="mb-3 w-full" onClick={() => setAll(true)}>Show all {allGames.length} games</Button>}
+        <Button variant="secondary" className="mb-6 w-full" onClick={() => navigate({ name: 'solo' })}>Play the computer instead</Button>
+        {section(true)}
+      </>}
       {error && <p role="alert">Couldn’t start the game. Please try again.</p>}
+      <Sheet open={ludo} onClose={() => setLudo(false)} title="Ludo">
+        <div className="grid gap-3">
+          {([['ludo', 'Quick', '2 pieces each, and one is already out'], ['ludoClassic', 'Classic', '4 pieces each. Takes much longer']] as const).map(([kind, title, hint]) => (
+            <button key={kind} disabled={busy} onClick={() => { setLudo(false); void send(cardInvite(kind)) }}
+              className="rounded-2xl bg-slate-100 px-4 py-4 text-left text-slate-900 dark:bg-ink-700 dark:text-white">
+              <span className="block text-lg font-bold">{title}</span><span className="text-sm">{hint}</span>
+            </button>
+          ))}
+        </div>
+      </Sheet>
     </Panel>
   )
   return (
-    <Sheet full dark={isCardRound(round) && round.kind === 'teen'} open title={gameName(round)} onClose={close}>
+    <Sheet full dark={isCardRound(round) && fullTable(round.kind)} open title={gameName(round)} onClose={close}>
       <div className="text-slate-900 dark:text-slate-100">
         {round && isCardRound(round) ? (
           <>
             <CardTable round={round} self={self} name={name} busy={busy} send={send} seed={id => engine.cardSeed(id)}
-              avatar={pub => room.members.find(m => m.pub === pub)} again={() => void send(cardInvite(round.kind))} />
+              avatar={pub => botFace(pub) ?? room.members.find(m => m.pub === pub)} again={() => void send(cardInvite(round.kind))} />
             <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
               <button className="py-3" onClick={() => select('')}>All games</button>
-              {round.kind !== 'teen' && !!round.table?.winners.length && <button disabled={busy} onClick={() => void send(cardInvite(round.kind))}>Play again</button>}
+              {!fullTable(round.kind) && !!round.table?.winners.length && <button disabled={busy} onClick={() => void send(cardInvite(round.kind))}>Play again</button>}
             </div>
           </>
         ) : round && 'position' in round ? (

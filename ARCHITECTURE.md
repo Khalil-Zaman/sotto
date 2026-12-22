@@ -313,6 +313,11 @@ Teen Do Paanch (3-2-5) plays three hands in one table. Each hand is shuffled fro
 and cards owed from the hand before are drawn unseen from the same seed. The card given back is named in the signed
 move, but the interface shows it only as "Gave back a card".
 
+Ludo (`messaging/ludo.ts`) uses the same lobby, seats and seed as the card games. Roll number *n* is a hash of the
+seed and *n*, so nobody can choose or reroll it, though a modified app could look ahead. The host's start message
+names how many seats the computer takes. Computer turns aren't messages: every device works them out as part of the
+move before them, so `choosePiece` and the dice are game rules, and changing them would change games in progress.
+
 A move only notifies the member whose turn comes next, or everyone when it ends the game (`callsFor` in
 `messaging/games.ts`).
 

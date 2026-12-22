@@ -1,5 +1,5 @@
 import { boardNames, ChessReplay, CheckersReplay, resignText, type BoardKind } from '../protocol/boards'
-import { applyPlay, cardGames, deal, type CardKind } from './cards'
+import { applyPlay, cardGames, deal, isLudo, type CardKind } from './cards'
 import { games, invitation, replay, type Kind, type RoomGame } from './games'
 
 /** Games against the computer. They stay on this device and never touch a room. */
@@ -28,8 +28,9 @@ export function soloRound(s: Solo): RoomGame | undefined {
   const ids = moves.map((_, i) => String(i + 1))
   const pair = s.botStarts ? ['bot1', you] : [you, 'bot1']
   if (isCards(game)) {
-    const players = [you, ...Array.from({ length: cardGames[game].min - 1 }, (_, i) => 'bot' + (i + 1))]
-    const table = deal(game, players.length, s.seed)
+    const bots = isLudo(game) ? 3 : cardGames[game].min - 1
+    const players = [you, ...Array.from({ length: bots }, (_, i) => 'bot' + (i + 1))]
+    const table = deal(game, players.length, s.seed, isLudo(game) ? bots : 0)
     if (!moves.every(m => applyPlay(table, m))) return
     return { id: '0', kind: game, players, moves: ids, table }
   }

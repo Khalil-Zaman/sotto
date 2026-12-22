@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from 'react'
 import { botMove } from '../../messaging/bots'
 import { canPlay, finished, gameOver, gameStatus, isCardRound, moveText, games, type RoomGame } from '../../messaging/games'
-import { cardKinds, handDone } from '../../messaging/cards'
+import { handDone, isLudo } from '../../messaging/cards'
 import { isSolo, levels, soloName, soloRound, you, type Level, type Solo, type SoloGame } from '../../messaging/solo'
 import { BackIcon } from '../components/icons'
 import { CardTable } from '../components/CardTable'
 import { Board, Piece } from '../components/Games'
-import { GameTile } from '../components/GameTile'
+import { allGames, findGames, isChallenge } from '../gameSearch'
+import { botName } from '../../messaging/ludo'
+import { GameSearch } from '../components/GameSearch'
+import { botFace, fullTable, GameTile } from '../components/GameTile'
 import { StrategyBoard } from '../components/StrategyBoard'
 import { Button, IconButton, TopBar } from '../components/common'
 import { goBack, navigate } from '../router'
 
-const list: SoloGame[] = ['chess', 'checkers', 'four', 'crosses', ...cardKinds]
+const list = allGames.filter((g): g is SoloGame => !isChallenge(g))
 const key = (game: SoloGame) => 'sotto.solo.' + game
 const levelKey = 'sotto.solo-level'
 
@@ -25,7 +28,22 @@ const fresh = (game: SoloGame, level: Level, botStarts = false): Solo =>
   ({ game, level, botStarts, moves: [], seed: crypto.randomUUID() })
 const savedLevel = () => levels.find(l => l === localStorage.getItem(levelKey)) ?? 'Medium'
 
+/** The saved game, if it's part way through. */
+function playing(game: SoloGame) {
+  const saved = load(game)
+  const round = saved?.moves.length ? soloRound(saved) : undefined
+  return round && !gameOver(round) ? round : undefined
+}
+const lastLudo = 'sotto.solo-ludo'
+/** Quick and Classic share a tile: open the last one played, or whichever is unfinished. */
+function whichLudo(): SoloGame {
+  const [last, other]: SoloGame[] = localStorage.getItem(lastLudo) === 'ludoClassic' ? ['ludoClassic', 'ludo'] : ['ludo', 'ludoClassic']
+  return !playing(last!) && playing(other!) ? other! : last!
+}
+
 export function SoloScreen({ game }: { game?: SoloGame }) {
+  const [query, setQuery] = useState('')
+  const found = findGames(list, query)
   return (
     <div className="h-app flex flex-col bg-slate-50 text-slate-900 dark:bg-ink-900 dark:text-slate-100">
       <TopBar>
@@ -33,13 +51,13 @@ export function SoloScreen({ game }: { game?: SoloGame }) {
         <h1 className="flex-1 truncate px-1 text-lg font-semibold">{game ? soloName(game) : 'Play the computer'}</h1>
       </TopBar>
       <main className="pl-safe pr-safe pb-safe flex-1 overflow-y-auto">
-        <div className={`mx-auto px-3 ${game === 'teen' ? 'pb-4' : 'py-4'} ${game ? 'max-w-2xl' : 'max-w-md'}`}>
-          {game ? <Play game={game} /> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{list.map(g => {
-            const saved = load(g)
-            const round = saved?.moves.length ? soloRound(saved) : undefined
-            return <GameTile key={g} solo game={g} note={round && !gameOver(round) ? 'Continue' : undefined}
+        <div className={`mx-auto px-3 ${game && fullTable(game) ? 'pb-4' : 'py-4'} ${game ? 'max-w-2xl' : 'max-w-md'}`}>
+          {game ? <Play game={game} /> : <><GameSearch value={query} change={setQuery} />{!found.length && <p>No game called “{query.trim()}”.</p>}<div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{found.map(tile => {
+            const g = tile === 'ludo' ? whichLudo() : tile
+            const round = playing(g)
+            return <GameTile key={tile} solo game={tile} note={round ? 'Continue' : undefined}
               onClick={() => navigate({ name: 'solo', game: g })} />
-          })}</div>}
+          })}</div></>}
         </div>
       </main>
     </div>
@@ -52,10 +70,12 @@ function Play({ game }: { game: SoloGame }) {
   const over = gameOver(round)
   const table = isCardRound(round) ? round.table : undefined
   const teen = game === 'teen'
+  const ludo = isLudo(game)
   const bots = round.players.length - 1
-  const name = (pub: string) => pub === you ? 'You' : teen ? ['Amber', 'Basil'][Number(pub.slice(3)) - 1]! : bots > 1 ? 'Computer ' + pub.slice(3) : 'Computer'
+  const name = (pub: string) => pub === you ? 'You' : teen || ludo ? botName(pub)! : bots > 1 ? 'Computer ' + pub.slice(3) : 'Computer'
   const waiting = !over && mover(round) !== you
   useEffect(() => localStorage.setItem(key(game), JSON.stringify(solo)), [game, solo])
+  useEffect(() => { if (isLudo(game)) localStorage.setItem(lastLudo, game) }, [game])
   useEffect(() => {
     if (!waiting || (table && handDone(table))) return // the score waits for a tap
     // A short pause so each move can be followed.
@@ -85,10 +105,10 @@ function Play({ game }: { game: SoloGame }) {
   )
   return (
     <>
-      {!teen && difficulty}
+      {!teen && !ludo && difficulty}
       {isCardRound(round) ? (
-        <CardTable round={round} self={you} name={name} busy={waiting} send={send} seed={() => ''} solo
-          avatar={pub => pub === you ? undefined : { emoji: pub === 'bot1' ? '🦊' : '🐼', color: pub === 'bot1' ? '#f59e0b' : '#38bdf8' }} again={again} />
+        <CardTable key={solo.seed} round={round} self={you} name={name} busy={waiting} send={send} seed={() => ''} solo
+          avatar={botFace} again={again} />
       ) : 'position' in round ? (
         <StrategyBoard key={solo.seed + round.moves.length} round={round} self={you} name={name} busy={waiting} send={send} />
       ) : (
@@ -104,8 +124,14 @@ function Play({ game }: { game: SoloGame }) {
         </>
       )}
       {teen && difficulty}
+      {ludo && <div role="radiogroup" aria-label="Pieces" className="my-4 flex rounded-xl bg-slate-200 p-1 dark:bg-ink-700">
+        {([['ludo', 'Quick · 2 pieces'], ['ludoClassic', 'Classic · 4 pieces']] as const).map(([kind, label]) => (
+          <button key={kind} role="radio" aria-checked={game === kind} onClick={() => navigate({ name: 'solo', game: kind }, { replace: true })}
+            className="min-h-10 flex-1 rounded-lg text-sm font-semibold aria-checked:bg-white aria-checked:shadow-sm dark:aria-checked:bg-brand-700">{label}</button>
+        ))}
+      </div>}
       <div className="mt-4">
-        {over && teen ? null : over ? <Button className="w-full" onClick={again}>Play again</Button> : !round.moves.length ? null : confirm ? (
+        {over && (teen || ludo) ? null : over ? <Button className="w-full" onClick={again}>Play again</Button> : !round.moves.length ? null : confirm ? (
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm">Give up this game?</span>
             <span className="flex gap-2">

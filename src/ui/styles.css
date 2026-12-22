@@ -200,3 +200,48 @@ body {
 .teen-in { animation: pop-in .2s ease-out; }
 .teen-score { animation: pop-in .25s ease-out; }
 @media (prefers-reduced-motion: reduce) { .teen-spot, .teen-in, .teen-score { animation: none; } }
+
+/* Ludo: the board takes every pixel the players and the die leave free. */
+.ludo {
+  position: relative;
+  --board: min(100vw - 1rem, 100dvh - 17.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom), 38rem);
+  display: flex;
+  min-height: calc(100dvh - 6.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: .35rem;
+  margin: 0 -.75rem;
+  padding: .5rem 0;
+  color: white;
+  background: radial-gradient(ellipse at 50% 45%, #24486b, #10243a 75%);
+}
+@media (min-width: 42rem) { .ludo { margin: 0; border-radius: 1.5rem; } }
+.ludo-board { position: relative; width: var(--board); height: var(--board); flex: none; overflow: hidden; border-radius: .9rem; box-shadow: 0 8px 28px #0006, 0 0 0 4px #ffffff30; }
+.ludo-piece {
+  position: absolute;
+  display: grid;
+  width: calc(var(--board) / 15 * .92);
+  height: calc(var(--board) / 15 * .92);
+  place-items: center;
+  border: max(1.5px, calc(var(--board) / 260)) solid white;
+  border-radius: 999px;
+  color: white;
+  background: radial-gradient(circle at 35% 28%, var(--fill), var(--dark));
+  box-shadow: 0 1px 4px #0009;
+  font-size: calc(var(--board) / 34);
+  line-height: 1;
+  text-shadow: 0 0 2px #0008;
+  transform: translate(-50%, -50%) scale(var(--scale));
+  transition: top .12s linear, left .12s linear, transform .15s;
+}
+.ludo-choice { animation: ludo-hop .7s ease-in-out infinite; }
+.ludo-choice::after { position: absolute; inset: -5px; content: ""; border: 3px solid #0b1416; border-radius: 999px; }
+@keyframes ludo-hop { 50% { transform: translate(-50%, -62%) scale(calc(var(--scale) * 1.14)); } }
+.ludo-die { display: grid; flex: none; grid-template: repeat(3, 1fr) / repeat(3, 1fr); gap: .35em; padding: .65em; border-radius: 24%; background: linear-gradient(145deg, #fff, #dbe4ee); box-shadow: 0 3px 8px #0006; }
+.ludo-rolling { animation: ludo-roll .5s ease-out; }
+@keyframes ludo-roll { from { transform: rotate(-400deg) scale(.6); } 60% { transform: rotate(20deg) scale(1.2); } }
+.ludo-roll { display: grid; width: 5.5rem; height: 3.5rem; place-items: center; border-radius: 1rem; color: #0b1416; background: #fcd34d; font-size: 1.15rem; font-weight: 800; box-shadow: 0 3px 0 #b98a00; }
+.ludo-ready { animation: ludo-ready 1.2s ease-in-out infinite; }
+@keyframes ludo-ready { 50% { transform: scale(1.06); } }
+@media (prefers-reduced-motion: reduce) { .ludo-choice, .ludo-rolling, .ludo-ready { animation: none; } .ludo-piece { transition: none; } }

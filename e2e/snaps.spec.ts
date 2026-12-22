@@ -67,6 +67,7 @@ test('game chat, drawing guesses and another board stay independent', async ({ b
   const b = await person(browser, 'Bob')
   await openInvite(b, await createChat(a.page))
   await button(a.page, 'Games').click()
+  await a.page.getByLabel('Search games').fill('noughts')
   await a.page.getByRole('button', { name: /Noughts and Crosses/ }).click()
   await a.page.getByRole('button', { name: /Square B2/ }).click()
   await a.page.getByLabel('Game message').fill('Game only')
@@ -143,9 +144,11 @@ test('Photo Hunt accepts a photo response and lets the host choose the winner', 
   const b = await person(browser, 'Bob')
   await openInvite(b, await createChat(a.page))
   await button(a.page, 'Games').click()
+  await a.page.getByLabel('Search games').fill('photo')
   await a.page.getByRole('button', { name: /Photo Hunt/ }).click()
   await button(a.page, 'Close').click()
-  await expect(a.page.getByText('Start a game')).toBeVisible() // back where it was opened
+  await expect(a.page.getByLabel('Search games')).toBeVisible() // back where it was opened
+  await a.page.getByLabel('Search games').fill('photo')
   await a.page.getByRole('button', { name: /Photo Hunt/ }).click()
   await a.page.getByLabel('Caption', { exact: true }).fill('Find something blue')
   await button(a.page, 'Start challenge').click()
@@ -170,6 +173,7 @@ test('caption votes stay inside the challenge and sync before the host chooses',
   const b = await person(browser, 'Bob')
   await openInvite(b, await createChat(a.page))
   await button(a.page, 'Games').click()
+  await a.page.getByLabel('Search games').fill('caption')
   await a.page.getByRole('button', { name: /Caption This/ }).click()
   await upload(a.page)
   await button(a.page, 'Start challenge').click()

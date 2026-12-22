@@ -1,5 +1,5 @@
 import { boardNames, ChessReplay, CheckersReplay, resignText, type BoardKind, type Position } from '../protocol/boards'
-import { cardGames, replayCards, type CardRound } from './cards'
+import { cardGames, isLudo, replayCards, type CardRound } from './cards'
 import type { MessageView } from './view'
 
 export const games = {
@@ -228,7 +228,7 @@ export function gameStatus(r: RoomGame, self: string, name: (pub: string) => str
   }
   if (isCardRound(r)) {
     const t = r.table
-    if (!t) return r.players.length + ' of ' + cardGames[r.kind].max + ' seats · ' + (r.players.length < cardGames[r.kind].min ? 'Need ' + (cardGames[r.kind].min - r.players.length) + ' more' : 'Ready to deal')
+    if (!t) return r.players.length + ' of ' + cardGames[r.kind].max + ' seats · ' + (r.players.length < cardGames[r.kind].min ? 'Need ' + (cardGames[r.kind].min - r.players.length) + ' more' : isLudo(r.kind) ? 'Ready to start' : 'Ready to deal')
     if (t.winners.length) return t.winners.map(i => name(r.players[i]!)).join(' & ') + (t.winners.length > 1 ? ' tied' : ' won!')
     return myTurn(r, self) ? 'Your turn' : 'Waiting for ' + name(r.players[t.current]!)
   }

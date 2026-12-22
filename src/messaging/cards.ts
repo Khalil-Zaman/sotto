@@ -1,9 +1,25 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { sign, verify, type Identity } from '../crypto/identity'
 import { utf8 } from '../crypto/encoding'
+import { choosePiece, computers as computerSeats, HOME, movable, rollOf, startLudo, step, type Ludo } from './ludo'
 import type { MessageView } from './view'
 
+// Ludo shares the lobby, the seats and the fair seed with the card games.
 export const cardGames = {
+  ludo: {
+    name: 'Ludo',
+    min: 2,
+    max: 4,
+    hint: 'Race two pieces home',
+    rules: 'Two pieces each, and one starts already out. Roll a 6 to bring a piece out, then race once around the board and up your own column. A 6, a capture or getting a piece home gives another roll, but a third 6 in a row is wasted. Land on someone and they go back to the start, except on the stars and starting squares, where everyone is safe. You need the exact number to get home. First to bring every piece home wins.',
+  },
+  ludoClassic: {
+    name: 'Classic Ludo',
+    min: 2,
+    max: 4,
+    hint: 'Race four pieces home',
+    rules: 'Four pieces each. Roll a 6 to bring a piece out, then race once around the board and up your own column. A 6, a capture or getting a piece home gives another roll, but a third 6 in a row is wasted. Land on someone and they go back to the start, except on the stars and starting squares, where everyone is safe. You need the exact number to get home. First to bring every piece home wins.',
+  },
   teen: {
     name: 'Teen Do Paanch',
     min: 3,
@@ -41,6 +57,7 @@ export const cardGames = {
   },
 }
 export type CardKind = keyof typeof cardGames
+export const isLudo = (kind: string) => kind === 'ludo' || kind === 'ludoClassic'
 export const cardKinds = Object.keys(cardGames) as CardKind[]
 export const cardInvite = (kind: CardKind) => `🎲 ${cardGames[kind].name} · Join the table`
 const legacyJoin = '🎲 Joined the table'
@@ -100,6 +117,7 @@ export interface Table {
   /** Rummy: cards laid down, in order */
   melds?: number[][]
   teen?: Teen
+  ludo?: Ludo
   /** Rummy: the card drawn this turn, undefined until then. Teen Do Paanch: the card just taken. */
   drawn?: number
   /** Rummy: it came from the discards */
@@ -135,7 +153,7 @@ function shuffle(cards: number[], seed: string) {
   }
 }
 
-export function deal(kind: CardKind, players: number, seed: string): Table {
+export function deal(kind: CardKind, players: number, seed: string, bots = 0): Table {
   if (!Number.isInteger(players) || players < cardGames[kind].min || players > cardGames[kind].max) throw new Error('Unexpected number of players')
   const stock = Array.from({ length: 52 }, (_, i) => i)
   shuffle(stock, seed)
@@ -144,7 +162,11 @@ export function deal(kind: CardKind, players: number, seed: string): Table {
     kind, seats, stock, pile: [], current: 0, suit: 0, size: 0, leader: 0,
     passed: [], out: [], winners: [], pickups: 0, last: 'Cards dealt', seed, shuffles: 0,
   }
-  if (kind === 'teen') {
+  if (isLudo(kind)) {
+    t.stock = []
+    t.last = 'Started'
+    t.ludo = startLudo(players, kind === 'ludo' ? 2 : 4, bots)
+  } else if (kind === 'teen') {
     t.teen = { hand: 0, tricks: [], totals: [0, 0, 0], swaps: [], given: [], seen: [] }
     dealTeen(t)
   } else if (kind === 'rummy') {
@@ -180,6 +202,7 @@ export type Play =
   | { action: 'trump'; suit: number }
   | { action: 'give'; card: number }
   | { action: 'next'; hand: number }
+  | { action: 'roll'; die: number; piece?: number }
   | { action: 'take' } | { action: 'pass' } | { action: 'draw' }
 
 const givePrefix = '🎲 Gave back '
@@ -192,6 +215,7 @@ export function playText(p: Play) {
     case 'discard': return '🎲 Discarded ' + face(p.card)
     case 'trump': return '🎲 Chose ' + suits[p.suit] + ' as trumps'
     case 'give': return givePrefix + face(p.card)
+    case 'roll': return `🎲 Rolled ${p.die} · ${p.piece === undefined ? 'no move' : 'piece ' + (p.piece + 1)}`
     case 'next': return '🎲 Dealt hand ' + (p.hand + 1)
     case 'pass': return '🎲 Passed'
     case 'draw': return '🎲 Drew a card'
@@ -402,11 +426,42 @@ function playTeen(t: Table, p: Play) {
   }
 }
 
+// ------------------------------------------------------------------------ Ludo
+
+/** What the current player rolls. Shown only once they tap the die. */
+export const nextRoll = (t: Table) => rollOf(t.seed, t.ludo!.log.length)
+export function ludoOptions(t: Table): Play[] {
+  const die = nextRoll(t)
+  const pieces = movable(t.ludo!, t.current, die)
+  return pieces.length ? pieces.map(piece => ({ action: 'roll', die, piece })) : [{ action: 'roll', die }]
+}
+function playLudo(t: Table, p: Play) {
+  if (p.action !== 'roll') return
+  const l = t.ludo!
+  const players = t.seats.length
+  let { die, piece } = p
+  for (;;) {
+    const again = step(l, t.current, die, piece)
+    if (l.pieces[t.current]!.every(at => at === HOME)) {
+      const total = (i: number) => l.pieces[i]!.reduce((a, b) => a + b, 0)
+      t.winners = [t.current]
+      t.out = t.seats.map((_, i) => i).sort((a, b) => total(b) - total(a) || a - b)
+      return
+    }
+    if (!again) t.current = (t.current + 1) % players
+    // The computer's turns follow at once, worked out the same way on every device.
+    if (t.current < players - l.bots) return
+    die = nextRoll(t)
+    piece = choosePiece(l, t.current, die)
+  }
+}
+
 // Generate every legal action. Replay uses exactly the same options as the UI.
 export function options(t: Table): Play[] {
   if (t.winners.length) return []
   if (t.kind === 'rummy') return rummyOptions(t)
   if (t.kind === 'teen') return teenOptions(t)
+  if (t.ludo) return ludoOptions(t)
   const seat = t.seats[t.current]!
   const cards = source(seat)
   if (cards === seat.down) return cards.map((_, slot) => ({ action: 'flip', slot }))
@@ -474,6 +529,10 @@ export function applyPlay(t: Table, text: string, legacyMoveId?: string): boolea
   t.last = text.slice(3)
   if (t.kind === 'rummy') {
     playRummy(t, p, legacyMoveId)
+    return true
+  }
+  if (t.ludo) {
+    playLudo(t, p)
     return true
   }
   if (t.kind === 'teen') {
@@ -553,8 +612,12 @@ const legacyDealText = (joins: string[]) =>
   '🎲 Dealt cards for ' + (joins.length + 1) + ' · Seats ' + joins.join(' ')
 export const dealText = (joins: string[], share: string) => legacyDealText(joins) + ' · Seed ' + share
 
+/** Ludo starts with this instead, naming how many seats the computer takes. */
+export const startText = (joins: string[], share: string, bots: number) =>
+  `🎲 Started for ${joins.length + 1 + bots} · Seats ${joins.join(' ')} · Seed ${share} · Computers ${bots}`
+
 export function displayMove(text: string) {
-  if (text.startsWith('🎲 Dealt cards for ')) return text.split(' · Seats ')[0]!
+  if (/^🎲 (Dealt cards|Started) for /.test(text)) return text.split(' · Seats ')[0]!
   if (text.startsWith(joinPrefix)) return legacyJoin
   if (text.startsWith(givePrefix)) return '🎲 Gave back a card' // only those two know which
   return text
@@ -594,13 +657,14 @@ export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' |
       r.players.push(m.from)
     } else if (!r.table) {
       if (m.from !== r.players[0] || m.text.length > 400) continue
-      const [, seats, seed] = m.text.split(/ · (?:Seats|Seed) /)
+      const [, seats, seed, computers] = m.text.split(/ · (?:Seats|Seed|Computers) /)
+      const bots = isLudo(r.kind) && /^[0-2]$/.test(computers ?? '') ? Number(computers) : 0
       const ids = seats?.split(' ')
-      if (!ids || ids.length < cardGames[r.kind].min - 1 || ids.length > cardGames[r.kind].max - 1 || m.replyTo.id !== ids.at(-1)) continue
+      if (!ids || ids.length < cardGames[r.kind].min - 1 || ids.length + bots > cardGames[r.kind].max - 1 || m.replyTo.id !== ids.at(-1)) continue
       const legacy = seed === undefined && legacyDealText(ids) === m.text
       const shares: string[] = []
       if (!legacy) {
-        if (!seed || dealText(ids, seed) !== m.text || !validShare(m.from, r.id, seed)) continue
+        if (!seed || (computers === undefined ? dealText(ids, seed) : isLudo(r.kind) && startText(ids, seed, bots)) !== m.text || !validShare(m.from, r.id, seed)) continue
         shares.push(seed)
       }
       const roster = [m.from]
@@ -613,13 +677,13 @@ export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' |
       }
       if (roster.length !== ids.length + 1) continue
       delete r.needsRejoin
-      r.players = roster
+      r.players = [...roster, ...computerSeats.slice(0, bots)]
       r.moves = ids
       if (legacy) {
         r.legacyDeal = true
         for (const id of ids) byMessage.set(id, r)
       }
-      r.table = deal(r.kind, roster.length, legacy ? m.id : deckSeed(r.id, shares))
+      r.table = deal(r.kind, r.players.length, legacy ? m.id : deckSeed(r.id, shares), bots)
     } else {
       if (m.replyTo.id !== r.moves.at(-1) || m.from !== r.players[r.table.current] || !applyPlay(r.table, m.text, r.legacyDeal ? m.id : undefined)) continue
     }

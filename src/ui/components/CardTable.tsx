@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import {
-  burnOnPickup, cardGames, count, dealText, face, joinText, options, playText, rank, source, suits,
+  burnOnPickup, cardGames, count, dealText, face, isLudo, joinText, options, playText, rank, source, suits,
   meldOf, points, type CardRound, type Table,
 } from '../../messaging/cards'
 import { gameStatus } from '../../messaging/games'
 import { Button } from './common'
+import { LudoTable } from './LudoTable'
 import { TeenTable, type Face } from './TeenTable'
 
 type Name = (pub: string) => string
@@ -15,13 +16,14 @@ export function CardTable({ round: r, self, name, busy, send, seed, avatar, agai
   self: string
   name: Name
   busy: boolean
-  send: (text: string, parent: string) => void
+  send: (text: string, parent: string) => void | Promise<boolean>
   seed: (round: string) => string
   avatar?: (pub: string) => Face
   /** Start another game */
   again?: () => void
   solo?: boolean
 }) {
+  if (isLudo(r.kind)) return <LudoTable key={r.id} round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} solo={solo} />
   if (r.kind === 'teen') return <TeenTable round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} solo={solo} />
   const t = r.table
   const seat = r.players.indexOf(self)

@@ -2,6 +2,7 @@ import { Chess, type Move } from 'chess.js'
 import { boardMove, type Position, type Step } from '../protocol/boards'
 import { count, meldOf, options, playText, points, rank, source, trick, trickWinner, type Play, type Table } from './cards'
 import { finished, gameOver, games, isCardRound, moveText, target, turn, type Round } from './games'
+import { choosePiece } from './ludo'
 import { soloRound, you, type Level, type Solo } from './solo'
 
 type Random = () => number
@@ -233,6 +234,7 @@ export function chessBot(texts: string[], level: Level, random: Random = Math.ra
 /** Uses only what a player in that seat could see: its own cards and the table. */
 export function cardBot(t: Table, level: Level, random: Random = Math.random): string {
   const plays = options(t)
+  if (t.ludo) return playText(plays.find(p => p.action === 'roll' && p.piece === choosePiece(t.ludo!, t.current, p.die))!)
   if (plays.length === 1) return playText(plays[0]!)
   // A slip still draws and discards sensibly enough to finish the game.
   if (slips(level, random)) return playText(any(plays, random))

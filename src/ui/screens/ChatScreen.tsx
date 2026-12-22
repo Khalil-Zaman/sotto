@@ -5,6 +5,7 @@ import { NotificationPrompt } from '../components/Notifications'
 import { EmojiPicker } from '../components/EmojiPicker'
 import { alerts } from '../alerts'
 import { Reactions, SnapCard } from '../components/SnapCard'
+import { botName } from '../../messaging/ludo'
 import { displayMove } from '../../messaging/cards'
 import { gameStatus, type RoomGame } from '../../messaging/games'
 import type { EngineStatus } from '../../messaging/engine'
@@ -426,7 +427,7 @@ function Bubble({
           )}
           {game && (
             <span className="block text-xs font-semibold text-brand-700 dark:text-brand-100">
-              🎮 {gameStatus(game, [...membersByPub.values()].find(m => m.isSelf)!.pub, pub => membersByPub.get(pub)?.name ?? 'Someone')}
+              🎮 {gameStatus(game, [...membersByPub.values()].find(m => m.isSelf)!.pub, pub => botName(pub) ?? membersByPub.get(pub)?.name ?? 'Someone')}
             </span>
           )}
           <span className="text-[15.5px] leading-snug break-words whitespace-pre-wrap" data-testid="message-text">

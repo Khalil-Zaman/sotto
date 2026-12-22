@@ -69,7 +69,7 @@ material out of experimental rooms.
 ### Play together
 
 Each board and card game leaves one invitation in **Chat**. Tap it to jump back in. **Games**
-shows your turns, concurrent rounds and completed games. Post to the game discussion without
+has a search bar, then the games being played, then new ones to start. Finished games are folded away below. Post to the game discussion without
 interrupting the room conversation. Game threads are visible to all room members. There's no turn timer.
 A friend's absence pauses only games waiting on them.
 
@@ -79,11 +79,12 @@ wins. The drawer can accept a near miss or reveal the word. Any member can draw 
 **Caption This** and **Photo Hunt** are open to the whole room. Post a photo to caption or a prompt for others to photograph. In Caption This, vote for the entries
 you like. The host picks the winning entry.
 
-Open **Games** in a room. For **3–5 players**, start a card table. Friends tap the invitation in
+Open **Games** in a room. For **3–5 players**, start a card table, or Ludo with two to four. Friends tap the invitation in
 chat and choose **Join table**. Rummy also works with two, and Teen Do Paanch needs exactly three. When everyone is seated, the host taps **Deal cards**.
 
 | Game | How to play |
 | --- | --- |
+| Ludo | Two to four players, and the host can fill empty seats with computer players. Quick has two pieces each with one already out. Classic has four. Roll a 6 to bring a piece out, capture on open squares, and get every piece home with the exact number. |
 | Teen Do Paanch (3-2-5) | Exactly three players. Win the 2, 3 or 5 tricks you need. The player who needs five picks trumps. Win extra and you take cards from whoever fell short. Most tricks after three hands wins. |
 | Rummy | Draw from the deck or take the top discard, lay down sets and runs, add to anything on the table, then discard. First to empty their hand wins. Two to five players. |
 | Palace | Play equal or higher cards, then clear your face-up and blind cards. Twos reset and tens burn. With two players left every third pickup burns the pile to keep play moving. |

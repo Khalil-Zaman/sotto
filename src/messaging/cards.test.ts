@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { generateIdentity, type Identity } from '../crypto/identity'
-import { applyPlay, cardGames, cardInvite, cardKinds, count, deal, dealText, joinText, meldOf, displayMove, handDone, options, playText, points, replayCards, seedShare, teenTarget, trickWinner } from './cards'
+import { applyPlay, cardGames, cardInvite, cardKinds, count, deal, dealText, joinText, meldOf, displayMove, handDone, isLudo, options, playText, points, replayCards, seedShare, teenTarget, trickWinner } from './cards'
 
 const people = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map(n => [n, generateIdentity()])) as Record<string, Identity>
 const pub = (n: string) => people[n]!.publicKey
@@ -14,7 +14,7 @@ const random = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
 
-describe.each(cardKinds)('%s', kind => {
+describe.each(cardKinds.filter(k => !isLudo(k)))('%s', kind => {
   it.each([3, 4, 5].filter(n => n <= cardGames[kind].max))('plays complete deals with %i seats', n => {
     for (let seed = 0; seed < 5; seed++) {
       const t = deal(kind, n, String(seed))
