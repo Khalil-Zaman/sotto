@@ -189,6 +189,7 @@ export function chessBot(texts: string[], level: Level, random: Random = Math.ra
   const search = (depth: number, alpha: number, beta: number): number => {
     if (out || (out = timed && Date.now() > stop)) return 0
     const quiet = depth <= 0
+    if (depth === 0 && g.isCheckmate()) return -100000
     if (quiet) {
       alpha = Math.max(alpha, value())
       if (alpha >= beta || depth < -3) return alpha
