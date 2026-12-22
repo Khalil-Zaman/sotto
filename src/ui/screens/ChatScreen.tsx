@@ -1,6 +1,10 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SnapPage } from '../components/Snaps'
-import { challenge, limited, mediaLabel } from '../../messaging/media'
+import { challenge } from '../../messaging/media'
+import { snapOver } from '../../messaging/drawing'
+import { NotificationPrompt } from '../components/Notifications'
+import { EmojiPicker } from '../components/EmojiPicker'
+import { SnapCard } from '../components/SnapCard'
 import { gameStatus, myTurn, type RoomGame } from '../../messaging/games'
 import type { EngineStatus } from '../../messaging/engine'
 import type { MemberView, MessageView, RoomView } from '../../messaging/view'
@@ -21,7 +25,7 @@ import {
   SendIcon,
   ShareIcon,
 } from '../components/icons'
-import { InviteSheet, ProfileSheet } from '../components/sheets'
+import { InviteSheet } from '../components/sheets'
 
 const Snaps = lazy(() => import('../components/Snaps').then(m => ({ default: m.Snaps })))
 const Games = lazy(() => import('../components/Games').then(m => ({ default: m.Games })))
@@ -35,7 +39,6 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   const status = snap.status[roomId]
   const [inviteOpen, setInviteOpen] = useState(() => hasInviteRequest(roomId))
   useEffect(() => () => clearInviteRequest(roomId), [roomId]) // on leaving, so a reload keeps it
-  const [profileOpen, setProfileOpen] = useState(false)
   const [replyTo, setReplyTo] = useState<MessageView | null>(null)
   const [selected, setSelected] = useState<MessageView | null>(null)
   const [infoFor, setInfoFor] = useState<MessageView | null>(null)
@@ -79,7 +82,6 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   const self = engine.localDevice.person
   const turns = [...rounds.values()].filter(r => myTurn(r, self)).length
   const fresh = room.snaps.filter(s => !challenge(s.mode) && s.from !== self && !s.opened.includes(self)).length
-  const latest = room.snaps.at(-1)
   const viewSnap = (id: string) => { setGame(null); setPage({ id }) }
 
   return (
@@ -115,27 +117,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
           {fresh > 0 && <span title="Unopened">{fresh}</span>}
         </button>
       </nav>
-      {latest && <button className="flex items-center justify-center gap-2 bg-brand-50 px-4 py-2 text-sm text-brand-800 dark:bg-ink-700 dark:text-brand-100"
-        onClick={() => limited(latest.mode) && latest.opened.includes(self) ? setPage({ list: true }) : viewSnap(latest.id)}>
-        <span className="truncate">{latest.from === self ? 'You' : membersByPub.get(latest.from)?.name ?? 'Someone'} · {mediaLabel(latest)}</span>
-        <b className="shrink-0">{challenge(latest.mode) ? 'Play' : latest.mode === 'story' ? 'View story' : 'Snaps'}</b>
-      </button>}
-
-      {snap.isNewUser && snap.self && (
-        <div className="flex items-center gap-3 border-b border-brand-700/10 bg-brand-50 px-4 py-2.5 text-sm text-brand-800 dark:border-white/5 dark:bg-brand-800/20 dark:text-brand-100">
-          <Avatar emoji={snap.self.profile.emoji} color={snap.self.profile.color} size={28} />
-          <span className="flex-1">
-            You're <strong>{snap.self.profile.name}</strong> in this chat.
-          </span>
-          <button type="button" className="font-semibold underline" onClick={() => setProfileOpen(true)}>
-            Change
-          </button>
-          <button type="button" aria-label="Dismiss" onClick={() => controller.dismissNewUser()} className="p-1">
-            <CloseIcon size={16} />
-          </button>
-        </div>
-      )}
-
+      <NotificationPrompt />
       {game !== null && (
         <Suspense fallback={<Spinner />}>
           <Games room={room} engine={engine} rounds={rounds} active={game} select={setGame} view={viewSnap}
@@ -147,6 +129,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
       </Suspense>}
       <MessageList
         gameMessages={byMessage}
+        onSnap={viewSnap}
         room={room}
         membersByPub={membersByPub}
         onSelect={m => {
@@ -195,7 +178,6 @@ export function ChatScreen({ roomId }: { roomId: string }) {
       />
       <MessageInfo message={infoFor} members={room.members} onClose={() => setInfoFor(null)} />
       <InviteSheet roomId={roomId} open={inviteOpen} onClose={() => { clearInviteRequest(roomId); setInviteOpen(false) }} />
-      <ProfileSheet open={profileOpen} onClose={() => setProfileOpen(false)} />
     </div>
   )
 }
@@ -256,6 +238,7 @@ function EmptyChat({ room, status, onInvite }: { room: RoomView; status?: Engine
 
 function MessageList({
   gameMessages,
+  onSnap,
   room,
   membersByPub,
   onSelect,
@@ -264,6 +247,7 @@ function MessageList({
 }: {
   room: RoomView
   gameMessages: Map<string, RoomGame>
+  onSnap: (id: string) => void
   membersByPub: Map<string, MemberView>
   onSelect: (m: MessageView) => void
   onReact: (m: MessageView, emoji: string, on: boolean) => void
@@ -271,13 +255,16 @@ function MessageList({
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
-  const count = room.messages.length
+  const items = useMemo(() => [...room.messages, ...room.snaps].sort((a, b) => a.lamport - b.lamport || a.ts - b.ts), [room.messages, room.snaps])
+  const count = items.length
+  const selfPub = room.members.find(m => m.isSelf)!.pub
+  const nameOf = (pub: string) => pub === selfPub ? 'You' : membersByPub.get(pub)?.name ?? 'Someone'
   const isGroup = room.members.length > 2
 
   useLayoutEffect(() => {
     const el = scroller.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [count, room.messages])
+  }, [count, items])
 
   const onScroll = useCallback(() => {
     const el = scroller.current
@@ -299,9 +286,9 @@ function MessageList({
           <p className="mx-auto mb-4 max-w-xs rounded-lg bg-amber-100/80 px-3 py-1.5 text-center text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
             🔒 End-to-end encrypted. Anyone with the invite can join.
           </p>
-          {room.messages.map((m, i) => {
-            const prev = room.messages[i - 1]
-            const next = room.messages[i + 1]
+          {items.map((m, i) => {
+            const prev = items[i - 1]
+            const next = items[i + 1]
             const game = gameMessages.get(m.id)
             const newDay = !prev || !sameDay(prev.ts, m.ts)
             const firstOfRun = newDay || prev?.from !== m.from
@@ -315,7 +302,10 @@ function MessageList({
                     </span>
                   </div>
                 )}
-                <Bubble
+                {'parts' in m ? (
+                  <SnapCard snap={m} self={selfPub} name={nameOf} showName={isGroup && firstOfRun} over={snapOver(m, room.notes.get(m.id))}
+                    open={() => onSnap(m.id)} />
+                ) : <Bubble
                   game={game}
                   m={m}
                   sender={membersByPub.get(m.from)}
@@ -324,7 +314,7 @@ function MessageList({
                   membersByPub={membersByPub}
                   onSelect={onSelect}
                   onReact={onReact}
-                />
+                />}
               </Fragment>
             )
           })}
@@ -484,6 +474,14 @@ function Composer({
   const draftKey = `sotto.draft.${roomId}`
   const [text, setText] = useState(() => sessionStorage.getItem(draftKey) ?? '')
   const [sending, setSending] = useState(false)
+  const [emojis, setEmojis] = useState(false)
+  const caret = useRef<number | undefined>(undefined)
+  const insert = (emoji: string) => {
+    const at = Math.min(caret.current ?? text.length, text.length)
+    if (text.length + emoji.length > LIMITS.textChars) return
+    setText(text.slice(0, at) + emoji + text.slice(at))
+    caret.current = at + emoji.length
+  }
   const ref = useRef<HTMLTextAreaElement>(null)
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -507,12 +505,13 @@ function Composer({
     try {
       await onSend(value)
       setText((now) => (now.startsWith(text) ? now.slice(text.length) : now))
+      caret.current = undefined
     } catch {
       // still in the box
     } finally {
       setSending(false)
     }
-    ref.current?.focus()
+    if (!emojis) ref.current?.focus()
   }
 
   const isTouch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
@@ -546,7 +545,14 @@ function Composer({
             <path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Z"/><circle cx="12" cy="13" r="4"/>
           </svg>
         </IconButton>
+        <IconButton label={emojis ? 'Close emojis' : 'Emojis'} onClick={() => setEmojis(!emojis)}>
+          <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5"/><path d="M8 14.5q4 4 8 0M9 9.5v.01M15 9.5v.01"/>
+          </svg>
+        </IconButton>
         <textarea
+          onSelect={(e) => { caret.current = e.currentTarget.selectionStart }}
+          onFocus={() => { if (isTouch) setEmojis(false) }}
           id="composer-input"
           ref={ref}
           rows={1}
@@ -581,6 +587,7 @@ function Composer({
           <SendIcon size={20} />
         </button>
       </form>
+      {emojis && <div className="mx-auto max-w-3xl px-3 pb-2"><EmojiPicker pick={insert} /></div>}
     </div>
   )
 }
@@ -600,6 +607,8 @@ function MessageActions({
   onReact: (m: MessageView, emoji: string) => void
   onInfo: (m: MessageView) => void
 }) {
+  const [all, setAll] = useState(false)
+  useEffect(() => setAll(false), [message])
   if (!message) return null
   const copy = async () => {
     await navigator.clipboard?.writeText(message.text).catch(() => undefined)
@@ -626,7 +635,10 @@ function MessageActions({
             </button>
           )
         })}
+        <button type="button" aria-label="More emojis" aria-expanded={all} onClick={() => setAll(!all)}
+          className="flex h-12 w-10 items-center justify-center rounded-full text-2xl text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10">＋</button>
       </div>
+      {all && <EmojiPicker className="mb-4 h-60" pick={(e) => onReact(message, e)} />}
       <div className="divide-y divide-slate-900/5 dark:divide-white/5">
         <ActionRow icon={<ReplyIcon size={20} />} label="Reply" onClick={() => onReply(message)} />
         <ActionRow icon={<CopyIcon size={20} />} label="Copy text" onClick={copy} />

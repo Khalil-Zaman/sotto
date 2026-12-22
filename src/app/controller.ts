@@ -8,8 +8,9 @@ import { makeTransfer, readTransfer } from './transfer'
 import type { Mailbox } from './mailbox'
 import { provider, pushOrigin } from './mailConfig'
 import type { Pusher } from './pusher'
-import { newVapid } from '../crypto/push'
-import { fromB64u, randomBytes, toB64u } from '../crypto/encoding'
+import { encryptPush, newVapid, vapidHeader } from '../crypto/push'
+import { forwardPush } from '../network/push'
+import { fromB64u, randomBytes, toB64u, utf8 } from '../crypto/encoding'
 import { handoverHash } from '../crypto/handover'
 import { addManifest } from '../pwa/install'
 import { isInstalled, isIOS } from '../pwa/platform'
@@ -24,7 +25,7 @@ import { MemoryStore } from '../storage/memory'
 import type { Handover, SnapBody } from '../protocol/schema'
 import type { Profile, RoomRecord, SelfRecord, Settings, Store, StoredEvent } from '../storage/types'
 import type { Invite } from './invite'
-import { randomProfile } from './names'
+import { needsName, randomProfile } from './names'
 
 export type Phase = 'loading' | 'ready' | 'other-tab' | 'taken-over' | 'paused' | 'moved' | 'error'
 
@@ -41,7 +42,6 @@ export interface Snapshot {
   error?: string
   self?: SelfRecord
   /** true until the user has looked at / changed their generated name */
-  isNewUser: boolean
   rooms: RoomView[]
   status: Record<string, EngineStatus>
   storage: StorageInfo
@@ -68,7 +68,6 @@ export class AppController {
   private releaseLock: (() => void) | null = null
   private snap: Snapshot = {
     phase: 'loading',
-    isNewUser: false,
     rooms: [],
     status: {},
     storage: { durable: false, persisted: null },
@@ -152,7 +151,6 @@ export class AppController {
       this.store = new MemoryStore()
     }
     let self = await this.store.loadSelf()
-    let isNewUser = false
     // An app that already has chats keeps them. The icon repeats this on every launch.
     if (this.handover && durable && !(await this.store.listRooms()).length) self = await this.acceptHandover(this.handover, self)
     this.handover = undefined
@@ -163,7 +161,6 @@ export class AppController {
         settings: { readReceipts: true },
         createdAt: Date.now(),
       }
-      isNewUser = true
     }
     if (self.personKey === undefined) {
       self = { ...self, personKey: self.identity.publicKey }
@@ -172,7 +169,7 @@ export class AppController {
     ownerKey(self)
     this.self = self
     const storage: StorageInfo = { durable, persisted: null }
-    this.publish({ phase: 'loading', isNewUser, storage })
+    this.publish({ phase: 'loading', storage })
 
     if (this.store instanceof IdbStore && await this.store.pausedFor()) {
       this.publish({ phase: 'paused' })
@@ -214,6 +211,8 @@ export class AppController {
       // An invite is still being joined.
       if (this.snap.phase !== 'ready' || !this.engines.size || !this.snap.storage.durable || location.hash.startsWith('#join=')) return
       const { identity, profile, settings } = this.self
+      // iOS keeps the first icon address it reads, so wait for a real name.
+      if (needsName(profile.name)) return
       const h: Handover = { v: 1, at: Date.now(), key: identity.secretKey, receipts: settings.readReceipts,
         profile: { name: profile.name, emoji: profile.emoji, color: profile.color }, rooms: [] }
       if (settings.offlineDelivery !== undefined) h.offline = settings.offlineDelivery
@@ -320,7 +319,10 @@ export class AppController {
 
   private onVisibility = () => {
     if (document.visibilityState === 'visible') this.resumeAll()
-    else for (const p of this.pushers.values()) p.hurry()
+    else {
+      for (const box of this.mailboxes.values()) box.hurry()
+      for (const p of this.pushers.values()) p.hurry()
+    }
   }
 
   resumeAll = () => {
@@ -433,7 +435,11 @@ export class AppController {
       this.publish()
       return
     }
-    await this.subscribePush()
+    // A phone that can't reach its notification service never answers. A late answer still counts.
+    let timer: ReturnType<typeof setTimeout>
+    await Promise.race([this.subscribePush(), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('Notification service unavailable')), 20_000)
+    })]).finally(() => clearTimeout(timer))
   }
 
   async disableNotifications() {
@@ -458,6 +464,15 @@ export class AppController {
     await this.store.saveSelf(this.self)
     for (const box of this.mailboxes.values()) box.repush()
     this.publish()
+  }
+
+  /** The whole way round: through the forwarder and push service, back to this device. */
+  async testNotification(): Promise<'sent' | 'refused'> {
+    const sub = this.self.push!
+    const status = await forwardPush(pushOrigin!, sub.endpoint, await vapidHeader(sub, location.origin),
+      await encryptPush(sub, utf8(JSON.stringify({ test: true }))))
+    if (status === 429 || status >= 500) throw Error('Push service busy')
+    return status < 300 ? 'sent' : 'refused'
   }
 
   /** Browsers can drop a subscription at any time. Renew it, or notice it was revoked. */
@@ -589,12 +604,8 @@ export class AppController {
   async updateProfile(profile: Profile) {
     this.self = { ...this.self, profile, profileAt: Date.now() }
     await this.store.saveSelf(this.self)
-    this.publish({ isNewUser: false })
+    this.publish()
     await Promise.all([...this.engines.values()].filter((e) => !e.recovering).map((e) => e.publishProfile()))
-  }
-
-  dismissNewUser() {
-    this.publish({ isNewUser: false })
   }
 
   async updateSettings(settings: Settings) {
@@ -688,7 +699,7 @@ export class AppController {
     const identity = identityFromSecret(parsed.secretKey)
     this.self = { ...this.self, identity, personKey: identity.publicKey, restored: true, claim: newClaim(), profile: parsed.profile ?? this.self.profile }
     await this.store.saveSelf(this.self)
-    this.publish({ isNewUser: false })
+    this.publish()
   }
 
   // --------------------------------------------------------------- storage

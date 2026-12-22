@@ -162,6 +162,26 @@ it('shares an address through the relay, sends one buzz per batch, and stops whe
   expect(sent).toHaveLength(1)
 })
 
+it('sending and leaving straight away still uploads and buzzes, once', async () => {
+  const join = await pair()
+  const { sub } = await subscription()
+  await join('Bob', new MemoryHub(), { push: () => sub })
+  let pusher: Pusher | undefined
+  const alice = await join('Alice', new MemoryHub(), { queued: (id: string) => pusher!.queued(id) })
+  pusher = new Pusher(alice.engine, 'https://f.example', 'https://app.example', info, timing)
+  stops.unshift(() => pusher!.stop())
+  await until(() => alice.engine.getRoom().pushTargets?.length === 1)
+  const sent = forwarder()
+  await alice.engine.sendChat('bye')
+  vi.stubGlobal('document', { visibilityState: 'hidden' })
+  alice.box.hurry()
+  alice.box.hurry()
+  pusher.hurry()
+  await until(() => sent.length > 0)
+  await new Promise(r => setTimeout(r, 400))
+  expect(sent).toHaveLength(1)
+})
+
 it('does not buzz a connected device that confirmed the message, and forgets a dead address', async () => {
   const hub = new MemoryHub()
   const secret = newRoomSecret()

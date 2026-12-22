@@ -309,6 +309,12 @@ the text to the exact legal options for that hand. Draws, pile recycling, failed
 refills, turn changes and results are derived locally. Spectators cannot claim seats after dealing.
 The table has no live host dependency after dealing, but every seated player must take their own turns.
 
+### Against the computer
+
+`messaging/solo.ts` rebuilds a game from its list of moves with the same rules as rooms, and
+`messaging/bots.ts` picks the next move. Card players see only their own hand and the table. Solo
+games are saved in localStorage and never create events or touch the network.
+
 ## Transport and reconnection
 
 `network/trystero.ts` implements `RoomTransport` over Trystero 0.27 with the Nostr strategy:
@@ -398,6 +404,10 @@ A connected recipient gets four seconds to confirm receipt first. A 404 or 410 f
 
 The service worker (`src/pwa/sw.ts`) reads the room secret from IndexedDB, opens and verifies the event
 and shows it. It never writes to the database. The message itself still arrives through the mailbox.
+
+Settings can send a test notification (`{"test":true}`) to this device through the same forwarder and push
+service. Chat details shows which members have given the chat an address. When the app is hidden,
+the mailbox uploads anything just written at once, so sending and leaving still notifies.
 
 ## iPhone Home Screen handover
 

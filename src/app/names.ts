@@ -18,6 +18,17 @@ export const AVATAR_EMOJIS = [
 
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!
 
+/** A name we made up, so nobody can tell who it is. */
+export const isMadeUp = (name: string) => {
+  const [first, second, more] = name.split(' ')
+  return !more && ADJECTIVES.includes(first!) && ANIMALS.some(([animal]) => animal === second)
+}
+
+const NAMED = 'sotto.named'
+/** Someone may really want to be Golden Owl, so remember that they said so. */
+export const setNamed = (on: boolean) => on ? localStorage.setItem(NAMED, '1') : localStorage.removeItem(NAMED)
+export const needsName = (name: string) => isMadeUp(name) && !localStorage.getItem(NAMED)
+
 export function randomProfile() {
   const [animal, emoji] = pick(ANIMALS)
   return { name: `${pick(ADJECTIVES)} ${animal}`, emoji, color: pick(AVATAR_COLORS) }

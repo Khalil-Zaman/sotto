@@ -46,3 +46,7 @@ export function readDrawing(snap: Pick<Snap, 'mode' | 'caption' | 'from'>, notes
   }
   return d
 }
+
+/** A creative game with a winner, or one that was given up. */
+export const snapOver = (s: Pick<Snap, 'mode' | 'caption' | 'from'>, notes: Note[] = []) =>
+  readDrawing(s, notes)?.over ?? notes.some(n => n.from === s.from && !!n.award)

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { isSoloGame, type SoloGame } from '../messaging/solo'
 
 /**
  * Hash routing, so the app works on any static host with no rewrites:
@@ -6,6 +7,8 @@ import { useSyncExternalStore } from 'react'
  *   #/c/<roomId>       chat
  *   #/c/<roomId>/info  chat details
  *   #/settings         settings
+ *   #/solo             games against the computer
+ *   #/solo/<game>      one of them
  * Invite links (#join=...) are handled before routing and then replaced.
  */
 export type Route =
@@ -13,11 +16,14 @@ export type Route =
   | { name: 'chat'; roomId: string }
   | { name: 'info'; roomId: string }
   | { name: 'settings' }
+  | { name: 'solo'; game?: SoloGame }
 
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '')
   const chat = /^\/c\/([A-Za-z0-9_-]{22})(\/info)?$/.exec(path)
   if (chat) return chat[2] ? { name: 'info', roomId: chat[1]! } : { name: 'chat', roomId: chat[1]! }
+  const solo = /^\/solo(?:\/(\w+))?$/.exec(path)
+  if (solo) return isSoloGame(solo[1]) ? { name: 'solo', game: solo[1] } : { name: 'solo' }
   if (path === '/settings') return { name: 'settings' }
   return { name: 'home' }
 }
@@ -32,6 +38,8 @@ export function routeHash(route: Route): string {
       return `#/c/${route.roomId}/info`
     case 'settings':
       return '#/settings'
+    case 'solo':
+      return '#/solo' + (route.game ? '/' + route.game : '')
   }
 }
 

@@ -19,8 +19,8 @@ test('records and plays a voice note and short video with simulated devices', as
     const media = a.page.locator(tag + '[controls]')
     await expect(media).toBeVisible()
     await expect.poll(() => media.evaluate((m: HTMLMediaElement) => m.readyState)).toBeGreaterThan(0)
-    await button(a.page, 'Send to room').click()
-    await a.page.getByRole('dialog').getByRole('button', { name: tag === 'audio' ? /You · Voice note/ : /You · Video/ }).click()
+    await button(a.page, 'Send to everyone').click()
+    await a.page.getByRole('button', { name: tag === 'audio' ? /You · Voice note/ : /You · Video/ }).click()
     await expect.poll(() => media.evaluate((m: HTMLMediaElement) => m.readyState)).toBeGreaterThan(0)
     await button(a.page, 'Close').click()
   }

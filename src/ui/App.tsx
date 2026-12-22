@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { parseInviteHash } from '../app/invite'
+import { needsName } from '../app/names'
 import { isRoomId } from '../protocol/schema'
 import { applyUpdate, onUpdateReady } from '../pwa/register'
 import { useController, useSnapshot } from './context'
@@ -9,9 +10,11 @@ import { Button, Spinner } from './components/common'
 import { Moved } from './components/Moved'
 import { PausedMove } from './components/MoveChats'
 import { HomeScreen } from './screens/HomeScreen'
+import { NameScreen } from './screens/NameScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 
 const RoomInfoScreen = lazy(() => import('./screens/RoomInfoScreen').then(m => ({ default: m.RoomInfoScreen })))
+const SoloScreen = lazy(() => import('./screens/SoloScreen').then(m => ({ default: m.SoloScreen })))
 const ChatScreen = lazy(() => import('./screens/ChatScreen').then(m => ({ default: m.ChatScreen })))
 
 export function App() {
@@ -19,6 +22,8 @@ export function App() {
   const controller = useController()
   const route = useRoute()
   const [joinError, setJoinError] = useState('')
+  const [invited, setInvited] = useState(false)
+  const unnamed = snap.phase === 'ready' && !!snap.self && needsName(snap.self.profile.name)
 
   // Invite links: import once, then replace the history entry so the secret
   // doesn't stay in browser history or get re-shared from the address bar.
@@ -27,6 +32,8 @@ export function App() {
     const handle = () => {
       if (!location.hash.startsWith('#join=')) return
       const invite = parseInviteHash(location.hash)
+      // The link stays in the address until they have a name to join with.
+      if (invite && unnamed) return setInvited(true)
       history.replaceState(null, '', location.pathname + location.search + '#/')
       if (snap.phase === 'paused') return
       if (!invite) {
@@ -42,7 +49,7 @@ export function App() {
     handle()
     window.addEventListener('hashchange', handle)
     return () => window.removeEventListener('hashchange', handle)
-  }, [snap.phase, controller])
+  }, [snap.phase, controller, unnamed])
 
   // A tapped notification reuses this window.
   useEffect(() => {
@@ -54,6 +61,7 @@ export function App() {
     return () => navigator.serviceWorker?.removeEventListener('message', open)
   }, [])
 
+  if (unnamed && (invited || snap.rooms.length)) return <NameScreen />
   if (snap.phase === 'paused') return <PausedMove />
   if (snap.phase === 'moved') return <Moved />
   if (snap.phase === 'loading') return <Centered><Spinner size={28} /></Centered>
@@ -77,7 +85,7 @@ export function App() {
     )
 
   let screen
-  const showListBeside = route.name !== 'home' && route.name !== 'settings'
+  const showListBeside = route.name === 'chat' || route.name === 'info'
   switch (route.name) {
     case 'chat':
       screen = <ChatScreen key={route.roomId} roomId={route.roomId} />
@@ -87,6 +95,9 @@ export function App() {
       break
     case 'settings':
       screen = <SettingsScreen />
+      break
+    case 'solo':
+      screen = <SoloScreen key={route.game} game={route.game} />
       break
     default:
       screen = <HomeScreen />

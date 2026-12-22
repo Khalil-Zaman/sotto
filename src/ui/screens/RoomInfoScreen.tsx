@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { destinations, media, provider } from '../../app/mailConfig'
+import { destinations, media, provider, pushOrigin } from '../../app/mailConfig'
 import { safetyCode } from '../../crypto/identity'
 import { deviceCompatibility } from '../../messaging/compatibility'
 import { LIMITS } from '../../protocol/schema'
@@ -38,6 +38,8 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
   }
   const engine = controller.engine(roomId)
   const status = controller.mailboxStatus(roomId)
+  const notifiable = pushOrigin && controller.offlineDelivery(roomId) ?
+    new Set(engine?.getRoom().pushTargets?.filter(t => t.sub).map(t => t.from)) : undefined
   const connection = snap.status[roomId]
   const compatibility = connection && deviceCompatibility(room, connection)
 
@@ -115,6 +117,9 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
                     <span className="block font-mono text-xs tracking-wider text-slate-500" title="Safety code">
                       {codes[m.pub] ?? '…'}
                     </span>
+                    {!m.isSelf && notifiable && <span className="block text-xs text-slate-500 dark:text-slate-400">
+                      {notifiable.has(m.pub) ? 'Gets notifications' : 'Notifications off'}
+                    </span>}
                     {m.nameClash && (
                       <span className="block text-xs text-amber-700 dark:text-amber-300">
                         Another member uses this name. Compare safety codes.

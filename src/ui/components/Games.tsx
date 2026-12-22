@@ -2,13 +2,15 @@ import { useCallback, useState } from 'react'
 import type { RoomEngine } from '../../messaging/engine'
 import type { RoomView } from '../../messaging/view'
 import { boardNames, type BoardKind } from '../../protocol/boards'
-import { StrategyBoard, Token } from './StrategyBoard'
+import { navigate } from '../router'
+import { GameRow } from './GameRow'
+import { StrategyBoard } from './StrategyBoard'
 import { boardInvite, games, kinds, invitation, gameName, isCardRound, type RoomGame, gameStatus, gameOver, myTurn, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
-import { cardGames, cardKinds, cardInvite } from '../../messaging/cards'
+import { cardKinds, cardInvite } from '../../messaging/cards'
 import { CardTable } from './CardTable'
 import { Thread } from './Thread'
 import { challenge, challengeNames, mediaLabel, type Challenge } from '../../messaging/media'
-import { readDrawing } from '../../messaging/drawing'
+import { readDrawing, snapOver } from '../../messaging/drawing'
 import { Sheet } from './common'
 
 export function Games({ room, engine, rounds, active, select, create, view }: {
@@ -44,10 +46,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
   const challenges = room.snaps.filter(s => challenge(s.mode)).reverse()
   const section = (done: boolean) => {
     const matches = ordered.filter(r => gameOver(r) === done)
-    const creative = challenges.filter(s => {
-      const notes = room.notes.get(s.id) ?? []
-      return (readDrawing(s, notes)?.over ?? notes.some(n => n.from === s.from && n.award)) === done
-    })
+    const creative = challenges.filter(s => snapOver(s, room.notes.get(s.id)) === done)
     if (!matches.length && !creative.length) return null
     return <section className="mb-4 border-b border-slate-400/25 pb-3">
       <h3 className="mb-1 font-bold">{done ? 'Completed games' : 'In progress'}</h3>
@@ -126,45 +125,12 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
               ))}
             </div>
             <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-300">Card tables</h3>
-            {cardKinds.map((k, i) => (
-              <button key={k} disabled={busy} className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700"
-                onClick={() => void send(cardInvite(k))}>
-                <span aria-hidden className="flex size-[60px] shrink-0 items-center justify-center -space-x-3 rounded-xl bg-[#104c44]">
-                  <span className="grid h-10 w-7 -rotate-12 place-items-center rounded bg-white text-ink-900 shadow">{['♥','♠','♣','♠'][i]}</span>
-                  <span className="grid h-10 w-7 rotate-12 place-items-center rounded bg-white text-lg font-bold text-rose-700 shadow">{['7','10','A','8'][i]}</span>
-                </span>
-                <span className="flex-1 font-semibold">{cardGames[k].name}
-                  <span className="block text-xs font-normal text-slate-600 dark:text-slate-300">{cardGames[k].hint} · {cardGames[k].min}–5 players</span>
-                </span>
-                <span className="pr-2 text-sm font-bold text-brand-700 dark:text-brand-100">Start</span>
-              </button>
-            ))}
+            {cardKinds.map(k => <GameRow key={k} game={k} disabled={busy} onClick={() => void send(cardInvite(k))} />)}
             <h3 className="mt-2 border-t border-slate-400/30 pt-4 text-sm font-semibold text-slate-600 dark:text-slate-300">Boards · 2 players</h3>
-            {(Object.keys(boardNames) as BoardKind[]).map(k => (
-              <button key={k} disabled={busy} className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700"
-                onClick={() => void send(boardInvite(k))}>
-                <span aria-hidden className="grid size-[60px] place-items-center rounded-xl bg-brand-800 p-2">
-                  <Token kind={k} piece={k === 'chess' ? 'N' : 'K'} />
-                </span>
-                <span className="flex-1 font-semibold">{boardNames[k]}
-                  <span className="block text-xs font-normal text-slate-600 dark:text-slate-300">
-                    {k === 'chess' ? 'Checkmate the king' : 'Jump, capture and crown'}
-                  </span>
-                </span>
-                <span className="pr-2 text-sm font-bold text-brand-700 dark:text-brand-100">Start</span>
-              </button>
-            ))}
-            {kinds.map(k => (
-              <button key={k} disabled={busy} className="flex w-full items-center gap-3 rounded-xl py-3 text-left hover:bg-brand-50 dark:hover:bg-ink-700"
-                onClick={() => void send(invitation(k))}>
-                <span aria-hidden className="grid grid-cols-3 gap-1 rounded-xl bg-brand-800 p-2">
-                  {[...(k === 'four' ? '   O  XXO' : 'X OOXX  O')].map((m, i) =>
-                    <span key={i} className={`size-3 ${k === 'four' ? 'rounded-full' : 'rounded-sm'} ${m === 'X' ? 'bg-brand-100' : m === 'O' ? 'bg-rose-300' : 'bg-white/15'}`} />)}
-                </span>
-                <span className="flex-1 font-semibold">{games[k].name}</span>
-                <span className="pr-2 text-sm font-bold text-brand-700 dark:text-brand-100">Start</span>
-              </button>
-            ))}
+            {(Object.keys(boardNames) as BoardKind[]).map(k => <GameRow key={k} game={k} disabled={busy} onClick={() => void send(boardInvite(k))} />)}
+            {kinds.map(k => <GameRow key={k} game={k} disabled={busy} onClick={() => void send(invitation(k))} />)}
+            <button className="w-full border-t border-slate-400/30 py-4 text-left font-semibold text-brand-700 dark:text-brand-100"
+              onClick={() => navigate({ name: 'solo' })}>Nobody around? Play the computer</button>
             {section(true)}
           </>
         )}
@@ -175,11 +141,11 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
   )
 }
 
-function Piece({ mark }: { mark: string }) {
+export function Piece({ mark }: { mark: string }) {
   return <span className={`grid size-8 shrink-0 place-items-center rounded-full font-black text-ink-900 ${mark === 'X' ? 'bg-brand-100' : 'bg-rose-300'}`}>{mark}</span>
 }
 
-function Board({ round: r, enabled, play }: { round: Round; enabled: boolean; play: (n: number) => void }) {
+export function Board({ round: r, enabled, play }: { round: Round; enabled: boolean; play: (n: number) => void }) {
   const four = r.kind === 'four'
   const { width, height } = games[r.kind]
   return (

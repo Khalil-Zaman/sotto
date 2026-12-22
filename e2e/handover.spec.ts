@@ -14,6 +14,7 @@ test('adding to the iPhone Home Screen keeps the name and chats, and the browser
   const bob = { name: 'Bob', context: safari, page: await safari.newPage() }
   await bob.page.goto('./')
   await expect(bob.page.locator('link[rel=manifest]')).toHaveCount(0) // iOS would keep a plain one
+  await setName(bob.page, 'Bob')
   await openInvite(bob, link)
   await expect(messages(bob.page)).toHaveText(['Hello from Alice'])
   await send(bob.page, 'Hello from Safari')
@@ -79,6 +80,7 @@ test('a second chat on iPhone refreshes the icon address and still shows its inv
   const context = await browser.newContext({ userAgent: iPhone })
   const page = await context.newPage()
   await page.goto('./')
+  await setName(page, 'Zara')
   const rooms = () => page.evaluate(() => {
     const href = document.querySelector<HTMLLinkElement>('link[rel=manifest]')?.href ?? ''
     const raw = (/%23move%3D([\w-]+)/.exec(href) ?? [])[1]
@@ -121,6 +123,7 @@ test('a link cannot plant an identity in an installed Android or desktop app', a
   const evil = await browser.newContext({ userAgent: iPhone })
   const page = await evil.newPage()
   await page.goto('./')
+  await setName(page, 'Zara')
   await createChat(page, 'Trap')
   await expect.poll(() => iconOf(page)).toContain('#move=')
   const android = await homeScreen(browser)
@@ -135,6 +138,7 @@ test('a message sent while relays are slow stays in the box until it is saved', 
   const context = await browser.newContext({ userAgent: iPhone })
   const page = await context.newPage()
   await page.goto('./')
+  await setName(page, 'Zara')
   await createChat(page, 'Family')
   await send(page, 'first')
   await expect(page.locator('[data-state="queued"]')).toHaveCount(1)
@@ -160,6 +164,7 @@ test('a chat the browser joined after the icon was made keeps its numbering in t
   const safari = await browser.newContext({ userAgent: iPhone })
   const bob = { name: 'Bob', context: safari, page: await safari.newPage() }
   await bob.page.goto('./')
+  await setName(bob.page, 'Bob')
   for (let i = 0; i < 6; i++) {
     await bob.page.goto('./#/')
     await createChat(bob.page, 'Room ' + i)

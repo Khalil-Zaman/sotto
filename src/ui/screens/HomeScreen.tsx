@@ -35,7 +35,8 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
           <EmptyState onCreate={() => setNewOpen(true)} />
         ) : (
           <>
-          <NotificationPrompt />
+          {!embedded && <NotificationPrompt />}
+          <SoloLink />
           <ul className="divide-y divide-slate-900/5 dark:divide-white/5">
             {snap.rooms.map((room) => (
               <ConversationRow key={room.id} room={room} pending={snap.status[room.id]?.pendingCount ?? 0} />
@@ -69,6 +70,19 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
         }}
       />
     </div>
+  )
+}
+
+function SoloLink() {
+  return (
+    <button type="button" onClick={() => navigate({ name: 'solo' })}
+      className="flex w-full items-center gap-3 border-b border-slate-900/5 px-4 py-3 text-left hover:bg-slate-900/[0.03] dark:border-white/5 dark:hover:bg-white/[0.03]">
+      <span aria-hidden className="grid size-12 place-items-center rounded-full bg-brand-100 text-2xl dark:bg-brand-800/40">🎮</span>
+      <span>
+        <span className="block font-semibold text-slate-900 dark:text-slate-50">Play the computer</span>
+        <span className="block text-sm text-slate-500 dark:text-slate-400">Chess, cards and more, on your own</span>
+      </span>
+    </button>
   )
 }
 
@@ -143,6 +157,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
       <Button onClick={onCreate} className="w-full">
         <PlusIcon size={20} /> Start a room
       </Button>
+      <Button variant="secondary" className="mt-3 w-full" onClick={() => navigate({ name: 'solo' })}>Play a game on your own</Button>
       <div className="mt-3 w-full"><MoveChats /></div>
       <p className="mt-6 flex items-start gap-2 text-left text-xs text-slate-500 dark:text-slate-400">
         <LockIcon size={14} className="mt-0.5 shrink-0" />

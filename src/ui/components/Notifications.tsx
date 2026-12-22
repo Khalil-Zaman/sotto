@@ -32,29 +32,52 @@ export function NotificationSettings() {
         <Toggle label="New messages" checked={state === 'on'} onChange={set}
           description={busy ? 'Setting up. This can take a few seconds…' : 'Buzz when a message arrives and Sotto is closed. Needs offline delivery.'} />
       )}
+      {state === 'on' && <TestNotification />}
       {failed && <p role="alert" className="pb-3 text-sm text-red-600">Couldn’t change notifications. Try again.</p>}
     </Section>
   )
 }
 
-const KEY = 'sotto.notifications-asked'
+const KEY = 'sotto.notifications-later'
+const later = 3 * 86400_000
 
-/** Offered once there is a chat to hear about, until answered. */
+/** Offered while they're off and there is a chat to hear about. "Not now" means a few days. */
 export function NotificationPrompt() {
   const { state, busy, failed, set } = useNotifications()
-  const [asked, setAsked] = useState(() => !!localStorage.getItem(KEY))
+  const [asked, setAsked] = useState(() => Number(localStorage.getItem(KEY)) + later > Date.now())
   if (asked || (state !== 'off' && state !== 'install')) return null
   const dismiss = () => {
-    localStorage.setItem(KEY, '1')
+    localStorage.setItem(KEY, String(Date.now()))
     setAsked(true)
   }
   return (
     <div className="m-3 rounded-2xl bg-white p-4 text-sm text-slate-700 shadow-sm dark:bg-ink-800 dark:text-slate-200">
-      <p>{failed ? 'Couldn’t turn on notifications. Try again.' : state === 'install' ? install : 'Get a notification when someone messages you.'}</p>
+      <p className="mb-1 text-base font-semibold text-slate-900 dark:text-white">Notifications are off</p>
+      <p>{failed ? 'Couldn’t reach your phone’s notification service. Check your connection and try again.' : state === 'install' ? install : 'You won’t know about new messages when Sotto is closed.'}</p>
       <div className="mt-3 flex gap-2">
         {state === 'off' && <Button disabled={busy} onClick={() => set(true)}>{busy ? 'Turning on…' : 'Turn on'}</Button>}
         <Button variant="secondary" onClick={dismiss}>{state === 'install' ? 'OK' : 'Not now'}</Button>
       </div>
+    </div>
+  )
+}
+
+const results = {
+  sent: 'Sent. It should appear within a few seconds. If it doesn’t, check that your phone allows notifications for Sotto and isn’t in a Focus mode.',
+  refused: 'The notification service refused it. Turn New messages off and on again.',
+  failed: 'Couldn’t reach the notification service. Check your connection and try again.',
+}
+
+function TestNotification() {
+  const controller = useController()
+  const [state, setState] = useState<'sending' | keyof typeof results>()
+  return (
+    <div className="pb-3 text-sm text-slate-600 dark:text-slate-300">
+      <Button variant="secondary" className="w-full" disabled={state === 'sending'} onClick={() => {
+        setState('sending')
+        void controller.testNotification().then(setState, () => setState('failed'))
+      }}>{state === 'sending' ? 'Sending…' : 'Send me a test'}</Button>
+      {state && state !== 'sending' && <p role="status" className="mt-2">{results[state]}</p>}
     </div>
   )
 }

@@ -5,15 +5,33 @@ import { challenge, limited, maxBytes, sendMedia } from '../../messaging/media'
 import { formats, type Mode, type Format } from '../../protocol/schema'
 import { wordClue, words } from '../../messaging/drawing'
 import { Button } from './common'
+import { EmojiPicker } from './EmojiPicker'
 
 export const modeName = {
-  once: 'View once', ten: '10 seconds', day: '24 hours', keep: 'Keep', story: 'Room story',
+  once: 'One look', ten: '10 seconds', day: '24 hours', keep: 'Kept in chat', story: 'Story',
   draw: 'Draw & Guess', caption: 'Caption This', hunt: 'Photo Hunt',
 }
 const colors = ['#132634', '#ffffff', '#ef476f', '#ffc43d', '#0d9488', '#6565ed']
 const filters = ['none', 'grayscale(1)', 'sepia(.6)', 'saturate(1.8)']
 const prompts = ['A splash of red', 'Something tiny', 'A reflection', 'Your favourite corner', 'A surprising shadow', 'Something round', 'The view from here']
 export const dailyPrompt = () => prompts[Math.floor(Date.now() / 86400000) % prompts.length]!
+
+const explain = {
+  once: 'Can be opened once, then it’s gone.', ten: 'Can be opened once, for 10 seconds.', day: 'Disappears after 24 hours.',
+  keep: 'Stays in the chat like a normal photo.', story: 'Everyone can watch it in Snaps for 24 hours.',
+}
+
+function Choices({ label, value, options, pick }: {
+  label: string; value: string; options: (readonly [string, string])[]; pick: (value: string) => void
+}) {
+  return <div>
+    <p className="mb-1.5 font-semibold">{label}</p>
+    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+      {options.map(([v, text]) => <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => pick(v)}
+        className="min-h-10 rounded-full border border-slate-400/50 px-3.5 font-medium aria-checked:border-brand-700 aria-checked:bg-brand-700 aria-checked:text-white">{text}</button>)}
+    </div>
+  </div>
+}
 
 const threeWords = () => {
   const left = [...words]
@@ -33,6 +51,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
   const [inked, setInked] = useState(false)
   const [color, setColor] = useState(colors[0]!)
   const [stamp, setStamp] = useState('')
+  const [stickers, setStickers] = useState(false)
   const [filter, setFilter] = useState(0)
   const [ready, setReady] = useState(initial === 'draw' || initial === 'hunt')
   const [error, setError] = useState('')
@@ -49,6 +68,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
   const alive = useRef(true)
   const busy = recording || pending || progress !== null
   const game = challenge(initial)
+  const others = room.members.filter(m => !m.isSelf)
 
   function repaint(f: number) {
     const el = canvas.current!
@@ -190,14 +210,15 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
       </>}
       {draw && word && <p className="text-center text-lg">Draw <b>{word}</b></p>}
       <div className={draw && !word ? 'hidden' : 'space-y-3'}>
-      {!draw && <div className="grid grid-cols-2 gap-2">
-        {['Camera', 'Choose photo'].map((label, i) => <label key={label} className="studio-button">
-          {label}<input type="file" accept="image/*" capture={i ? undefined : 'environment'} disabled={busy}
+      {!draw && !recording && <div className="grid grid-cols-2 gap-2">
+        {['Take photo', 'Choose photo'].map((label, i) => <label key={label} className={ready && !game ? 'studio-button' : 'studio-button studio-big'}>
+          {!(ready && !game) && <span aria-hidden className="text-3xl">{['📷', '🖼️'][i]}</span>}
+          {ready && !game ? ['Retake', 'Choose another'][i] : label}<input type="file" aria-label={label} accept="image/*" capture={i ? undefined : 'environment'} disabled={busy}
             className="sr-only" onChange={e => { void choose(e.target.files?.[0]); e.target.value = '' }} />
         </label>)}
-        {!game && !entry && !recording && <>
-          <button className="studio-button" disabled={busy} onClick={() => void record(false)}>Voice note · 30s</button>
-          <button className="studio-button" disabled={busy} onClick={() => void record(true)}>Record video · 10s</button>
+        {!game && !entry && !ready && <>
+          <button className="studio-button" disabled={busy} onClick={() => void record(true)}>🎥 Record video</button>
+          <button className="studio-button" disabled={busy} onClick={() => void record(false)}>🎙️ Voice note</button>
         </>}
       </div>}
       <video ref={preview} muted autoPlay playsInline className={recording && preview.current?.srcObject ? 'w-full rounded-xl' : 'hidden'} />
@@ -212,37 +233,34 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient }: {
           {colors.map(c => <button key={c} aria-label={'Ink ' + c} aria-pressed={color === c && !stamp}
             className="size-7 rounded-full border border-slate-300 aria-pressed:ring-2 aria-pressed:ring-brand-500 aria-pressed:ring-offset-2"
             style={{ background: c }} onClick={() => { setColor(c); setStamp('') }} />)}
-          <button className="p-2 font-semibold" onClick={() => repaint(filter)}>Reset</button>
+          <button className="p-2 font-semibold" onClick={() => repaint(filter)}>Clear</button>
         </div>
         {!draw && <div className="flex items-center justify-between">
           {['😆','❤️','✨','🔥','👀'].map(x => <button key={x} aria-pressed={stamp === x} className="rounded p-1 text-xl aria-pressed:bg-teal-200" onClick={() => setStamp(x)}>{x}</button>)}
-          {original.current && <button className="p-2 font-semibold" onClick={() => repaint((filter + 1) % filters.length)}>Filter</button>}
+          <button aria-label="More stickers" aria-expanded={stickers} className="rounded p-1 text-xl" onClick={() => setStickers(!stickers)}>＋</button>
+          {original.current && !inked && <button className="p-2 font-semibold" onClick={() => repaint((filter + 1) % filters.length)}>Filter</button>}
         </div>}
-        <p className="text-xs">{draw ? 'No letters or numbers!' : stamp ? 'Tap the picture to place your sticker.' : 'Draw on the picture. Changing filters clears ink and stickers.'}</p>
+        {stickers && <EmojiPicker className="h-44" pick={x => { setStamp(x); setStickers(false) }} />}
+        <p className="text-xs">{draw ? 'No letters or numbers!' : stamp ? `Tap the picture to place ${stamp}` : 'Draw with your finger, or pick a sticker.'}</p>
       </>}
+      {ready && !recording && <>
       {!draw && <input aria-label="Caption" placeholder={initial === 'hunt' ? 'What should everyone find?' : 'Add a caption'} className="room-input"
         value={caption} maxLength={240} onChange={e => setCaption(e.target.value)} />}
-      {!game && !entry && <label className="flex items-center justify-between gap-2">Audience
-        <select aria-label="Audience" className="max-w-[70%] rounded-xl border border-slate-400 p-2" value={to}
-          disabled={busy || !!recipient || mode === 'story'} onChange={e => {
-            setTo(e.target.value)
-            if (e.target.value && mode === 'keep') setMode('day')
-          }}>
-          <option value="">Whole room</option>
-          {room.members.filter(m => !m.isSelf).map(m => <option key={m.pub} value={m.pub}>{m.name} · {m.pub.slice(0, 6)}</option>)}
-        </select>
-      </label>}
-      {!game && !entry && <label className="flex items-center justify-between gap-2">Visibility
-        <select aria-label="Visibility" className="rounded-xl border border-slate-400 p-2" value={mode}
-          onChange={e => setMode(e.target.value as Mode)}>
-          {(['once','ten','day','keep','story'] as const).map(k => <option key={k} value={k} disabled={!!to && (k === 'story' || k === 'keep')}>{modeName[k]}{k === 'story' ? ' · 24h' : ''}</option>)}
-        </select>
-      </label>}
-      <p className="text-xs text-slate-600 dark:text-slate-300">{to ? 'Private snaps expire after 24 hours. Keep is available only for the whole room. Only you and the selected device can open the media or see when it’s opened. Room members can see sender, recipient and reactions.' : 'Shared with this whole room.'} {limited(mode) && (to ? 'One opening, then it’s removed from both devices. ' : 'One opening per person. Opening shares their name. ') + (to ? '' : 'Expires after 24 hours. ')}Sotto can’t detect screenshots, and recipients can save copies.</p>
+      {!game && !entry && <>
+        {others.length > 1 && mode !== 'story' && !recipient && <Choices label="Who can see it" value={to} pick={v => {
+          setTo(v)
+          if (v && mode === 'keep') setMode('day')
+        }} options={[['', 'Everyone'], ...others.map(m => [m.pub, m.name + (m.nameClash ? ' · ' + m.pub.slice(0, 4) : '')] as const)]} />}
+        <Choices label="How long" value={mode} pick={v => setMode(v as Mode)}
+          options={[['once', 'One look'], ['ten', '10 seconds'], ['day', '24 hours'], ...(to ? [] : [['keep', 'Keep in chat'], ['story', 'Story']] as const)]} />
+      </>}
+      {!game && <p className="text-xs text-slate-600 dark:text-slate-300">{entry ? 'Everyone in the chat can see it.' : explain[mode as keyof typeof explain]}
+        {to && ' Others can tell you sent something, but can’t open it.'}{limited(mode) && ' Screenshots are still possible.'}</p>}
+      </>}
       {error && <p role="alert" className="text-rose-600">{error}</p>}
-      <Button className="w-full" disabled={busy || !ready || (draw && !inked) || (initial === 'hunt' && !caption.trim())} onClick={() => void send()}>
-        {progress !== null ? 'Sending ' + progress + '%' : draw ? 'Send drawing' : game ? 'Start challenge' : mode === 'story' ? 'Add to story' : to ? 'Send to person' : 'Send to room'}
-      </Button>
+      {(ready || progress !== null) && !recording && <Button className="w-full" disabled={busy || !ready || (draw && !inked) || (initial === 'hunt' && !caption.trim())} onClick={() => void send()}>
+        {progress !== null ? 'Sending ' + progress + '%' : draw ? 'Send drawing' : game ? 'Start challenge' : mode === 'story' ? 'Add to story' : to ? 'Send to ' + (room.members.find(m => m.pub === to)?.name ?? 'them') : 'Send to everyone'}
+      </Button>}
       </div>
     </div>
   )

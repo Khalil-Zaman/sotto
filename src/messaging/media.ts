@@ -8,6 +8,7 @@ export interface Snap extends SnapBody {
   id: string
   from: string
   ts: number
+  lamport: number
   exp?: number
   data: string[]
   opened: string[]
@@ -64,7 +65,7 @@ export function mediaView(live: StoredEvent[], self: string, openedDirect: Opene
         data.push((part.inner!.body as BodyByType['part']).data)
       }
     }
-    snaps.push({ ...body, reactions: [], id: e.id, from: e.from, ts: e.ts, exp: e.exp, data,
+    snaps.push({ ...body, reactions: [], id: e.id, from: e.from, ts: e.ts, lamport: e.lamport, exp: e.exp, data,
       opened: [...(viewers.get(e.id) ?? [])], acked: !!e.acked, queued: (e.queuedUntil ?? 0) > Date.now() })
   }
   return { snaps, notes }

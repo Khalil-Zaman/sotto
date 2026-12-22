@@ -22,7 +22,7 @@ export class Pusher {
 
   queued(id: string) {
     this.batch.add(id)
-    this.timer ??= setTimeout(() => void this.flush(), this.timing.batch)
+    this.timer ??= setTimeout(() => void this.flush(), document.visibilityState === 'visible' ? this.timing.batch : 0)
   }
 
   /** The app is going to the background: stop waiting and send now. */

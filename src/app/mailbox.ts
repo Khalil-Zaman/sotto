@@ -72,6 +72,13 @@ export class Mailbox {
     this.timer = setTimeout(() => void this.run(), 200)
   }
 
+  /** The app is closing: upload what was just written now, while there is still time. */
+  hurry() {
+    if (this.running || this.cancel.signal.aborted || this.lastScan === this.engine.getRoom().seq) return
+    clearTimeout(this.timer)
+    void this.run()
+  }
+
   private async run() {
     this.running = true
     try {

@@ -42,9 +42,14 @@ test('a closed app gets a notification with the message, and its chat has the me
   await openInvite(b, await createChat(a.page))
   await b.page.goto('./#/')
   await b.page.getByRole('button', { name: 'Turn on', exact: true }).click()
-  await expect(b.page.getByText('Get a notification when someone messages you.')).toHaveCount(0)
+  await expect(b.page.getByText('Notifications are off')).toHaveCount(0)
   await b.page.goto('./#/settings')
   await expect(b.page.getByRole('switch', { name: /New messages/ })).toBeChecked()
+  type Received = { to: string; headers: Record<string, string>; body: string }
+  const received = async () => (await (await fetch(service + '/received')).json() as Received[]).filter(r => r.to === id)
+  await b.page.getByRole('button', { name: 'Send me a test' }).click()
+  await expect(b.page.getByText(/^Sent\. It should appear/)).toBeVisible()
+  expect(open(Buffer.from((await received())[0]!.body, 'base64url'))).toBe('{"test":true}')
   // Alice learns the address through the relay before Bob leaves.
   const targets = () => a.page.evaluate(() => new Promise<number>(resolve => {
     const open = indexedDB.open('sotto')
@@ -58,13 +63,13 @@ test('a closed app gets a notification with the message, and its chat has the me
     return targets()
   }, { timeout: 30_000 }).toBe(1)
   await b.page.goto('about:blank')
-  await expect(a.page.getByTestId('chat-title')).toBeVisible()
+  await a.page.getByRole('button', { name: 'Chat details' }).click()
+  await expect(a.page.getByText('Gets notifications')).toBeVisible()
+  await a.page.getByRole('button', { name: 'Back' }).click()
   await send(a.page, 'Dinner at 8?')
 
-  type Received = { to: string; headers: Record<string, string>; body: string }
-  const received = async () => (await (await fetch(service + '/received')).json() as Received[]).filter(r => r.to === id)
-  await expect.poll(async () => (await received()).length, { timeout: 30_000 }).toBe(1)
-  const [push] = await received()
+  await expect.poll(async () => (await received()).length, { timeout: 30_000 }).toBe(2)
+  const push = (await received())[1]
   expect(push!.headers['content-encoding']).toBe('aes128gcm')
   expect(push!.headers.authorization).toMatch(/^vapid t=/)
   const data = open(Buffer.from(push!.body, 'base64url'))
