@@ -5,6 +5,8 @@ import { displayMove } from '../../messaging/cards'
 import { alerts } from '../alerts'
 import { useSnapshot } from '../context'
 import { formatListTime } from '../format'
+import { summary, useImports } from '../imports'
+import type { ImportedChat } from '../../storage/imports'
 import { navigate, requestInviteSheet } from '../router'
 import { Avatar, Button, GroupAvatar, TopBar } from '../components/common'
 import { ClockIcon, DoubleCheckIcon, GearIcon, LockIcon, PlusIcon } from '../components/icons'
@@ -16,6 +18,7 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
   const snap = useSnapshot()
   const [newOpen, setNewOpen] = useState(false)
   const self = snap.self
+  const imports = useImports()
 
   return (
     <div className="h-app relative flex flex-col bg-slate-50 dark:bg-ink-900">
@@ -34,7 +37,7 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
 
       <main className="pl-safe pr-safe flex-1 overflow-y-auto" aria-label="Conversations">
         {snap.rooms.length === 0 ? (
-          <EmptyState onCreate={() => setNewOpen(true)} />
+          <><EmptyState onCreate={() => setNewOpen(true)} /><ImportedList chats={imports} /></>
         ) : (
           <>
           {!embedded && <NotificationPrompt />}
@@ -44,6 +47,8 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
               <ConversationRow key={room.id} room={room} pending={snap.status[room.id]?.pendingCount ?? 0} />
             ))}
           </ul>
+          <ImportedList chats={imports} />
+          <div className="h-24" />
           </>
         )}
       </main>
@@ -73,6 +78,28 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
         }}
       />}
     </div>
+  )
+}
+
+function ImportedList({ chats }: { chats: ImportedChat[] }) {
+  if (!chats.length) return null
+  return (
+    <section aria-label="Imported chats">
+      <h2 className="px-4 pt-5 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">Imported from WhatsApp</h2>
+      <ul className="divide-y divide-slate-900/5 dark:divide-white/5">
+        {chats.map(c => (
+          <li key={c.id}>
+            <button type="button" onClick={() => navigate({ name: 'imported', id: c.id })} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-900/[0.03] dark:hover:bg-white/[0.03]">
+              <span aria-hidden className="grid size-12 shrink-0 place-items-center rounded-full bg-slate-200 text-xl font-bold text-slate-700 dark:bg-ink-700 dark:text-slate-100">{[...c.title][0]}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold text-slate-900 dark:text-slate-50">{c.title}</span>
+                <span className="block truncate text-sm text-slate-600 dark:text-slate-400">{c.count.toLocaleString()} messages · {summary(c.last)}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -164,6 +191,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         <PlusIcon size={20} /> Start a chat
       </Button>
       <Button variant="secondary" className="mt-3 w-full" onClick={() => navigate({ name: 'solo' })}>Play a game on your own</Button>
+      <Button variant="secondary" className="mt-3 w-full" onClick={() => navigate({ name: 'import' })}>Import a WhatsApp chat</Button>
       <div className="mt-3 w-full"><MoveChats /></div>
       <p className="mt-6 flex items-start gap-2 text-left text-xs text-slate-500 dark:text-slate-400">
         <LockIcon size={14} className="mt-0.5 shrink-0" />

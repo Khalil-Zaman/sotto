@@ -7,6 +7,8 @@ import { isSoloGame, type SoloGame } from '../messaging/solo'
  *   #/c/<roomId>       chat
  *   #/c/<roomId>/info  chat details
  *   #/settings         settings
+ *   #/import           bring in a WhatsApp chat
+ *   #/w/<id>           one that was brought in
  *   #/solo             games against the computer
  *   #/solo/<game>      one of them
  * Invite links (#join=...) are handled before routing and then replaced.
@@ -17,6 +19,8 @@ export type Route =
   | { name: 'info'; roomId: string }
   | { name: 'settings' }
   | { name: 'solo'; game?: SoloGame }
+  | { name: 'import' }
+  | { name: 'imported'; id: string }
 
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '')
@@ -24,6 +28,9 @@ export function parseRoute(hash: string): Route {
   if (chat) return chat[2] ? { name: 'info', roomId: chat[1]! } : { name: 'chat', roomId: chat[1]! }
   const solo = /^\/solo(?:\/(\w+))?$/.exec(path)
   if (solo) return isSoloGame(solo[1]) ? { name: 'solo', game: solo[1] } : { name: 'solo' }
+  const imported = /^\/w\/([0-9a-f-]{36})$/.exec(path)
+  if (imported) return { name: 'imported', id: imported[1]! }
+  if (path === '/import') return { name: 'import' }
   if (path === '/settings') return { name: 'settings' }
   return { name: 'home' }
 }
@@ -38,6 +45,10 @@ export function routeHash(route: Route): string {
       return `#/c/${route.roomId}/info`
     case 'settings':
       return '#/settings'
+    case 'import':
+      return '#/import'
+    case 'imported':
+      return '#/w/' + route.id
     case 'solo':
       return '#/solo' + (route.game ? '/' + route.game : '')
   }

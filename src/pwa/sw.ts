@@ -6,6 +6,7 @@ import { deriveRoomKeys } from '../crypto/room'
 import { openEvent } from '../crypto/seal'
 import { isPushPayload, isRoomId } from '../protocol/schema'
 import type { RoomRecord, SelfRecord } from '../storage/types'
+import { putShared } from '../storage/imports'
 import { describe, showNotice } from './notice'
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: (string | { url: string; revision: string | null })[] }
@@ -13,6 +14,13 @@ declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: (string | { url:
 precacheAndRoute(self.__WB_MANIFEST)
 cleanupOutdatedCaches()
 registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html')))
+// A file shared from another app. It is kept on this device for the import screen and goes nowhere else.
+registerRoute(({ url }) => url.href === new URL('share', self.registration.scope).href, async ({ request }) => {
+  const files = (await request.formData()).getAll('chat').filter(f => f instanceof File)
+  const file = files.find(f => /\.(txt|zip)$/i.test(f.name)) ?? files[0]
+  if (file && file.size < 2 ** 31) await putShared(file)
+  return Response.redirect('./#/import', 303)
+}, 'POST')
 // Updates wait until the user taps Reload.
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'SKIP_WAITING') void self.skipWaiting()

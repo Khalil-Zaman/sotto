@@ -15,6 +15,8 @@ import { NameScreen } from './screens/NameScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 
 const RoomInfoScreen = lazy(() => import('./screens/RoomInfoScreen').then(m => ({ default: m.RoomInfoScreen })))
+const ImportScreen = lazy(() => import('./screens/ImportScreen').then(m => ({ default: m.ImportScreen })))
+const ImportedScreen = lazy(() => import('./screens/ImportedScreen').then(m => ({ default: m.ImportedScreen })))
 const SoloScreen = lazy(() => import('./screens/SoloScreen').then(m => ({ default: m.SoloScreen })))
 const ChatScreen = lazy(() => import('./screens/ChatScreen').then(m => ({ default: m.ChatScreen })))
 
@@ -116,7 +118,7 @@ export function App() {
     )
 
   let screen
-  const showListBeside = route.name === 'chat' || route.name === 'info'
+  const showListBeside = route.name === 'chat' || route.name === 'info' || route.name === 'imported'
   switch (route.name) {
     case 'chat':
       screen = <ChatScreen key={route.roomId} roomId={route.roomId} />
@@ -126,6 +128,12 @@ export function App() {
       break
     case 'settings':
       screen = <SettingsScreen />
+      break
+    case 'import':
+      screen = <ImportScreen />
+      break
+    case 'imported':
+      screen = <ImportedScreen key={route.id} id={route.id} />
       break
     case 'solo':
       screen = <SoloScreen key={route.game} game={route.game} />

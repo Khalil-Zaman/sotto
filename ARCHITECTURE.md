@@ -321,6 +321,13 @@ move before them, so `choosePiece` and the dice are game rules, and changing the
 A move only notifies the member whose turn comes next, or everyone when it ends the game (`callsFor` in
 `messaging/games.ts`).
 
+### Imported chats
+
+`app/whatsapp.ts` reads WhatsApp's exported text and `app/unzip.ts` reads its zip in slices, with a size limit on every
+file. `storage/imports.ts` keeps the result in a separate IndexedDB database, `sotto-imports`. Imported messages are
+unsigned, so they never become events, enter a room or reach the network. On Android the manifest's `share_target`
+posts the file to the service worker, which stores it for the import screen and redirects there.
+
 ### Against the computer
 
 `messaging/solo.ts` rebuilds a game from its list of moves with the same rules as rooms, and

@@ -33,6 +33,11 @@ than a public issue. Include steps to reproduce and the commit you tested.
 - **Metadata.** Members see each other's IP addresses (inherent to WebRTC without TURN). Relays see
   which IP addresses look for the same hashed room topic and when. The room ID is visible to peers.
   Message sizes and timing are visible on the network.
+- **Imported WhatsApp chats aren't verified.** An export is plain text anyone could have edited, and it is stored
+  unencrypted on the device like everything else. On Android, a file shared to Sotto is posted to the app's own address
+  and caught by its service worker. If that worker is missing, for example after clearing site data without opening the
+  app again, the file would go to the static host instead. Any website can also open the import screen with a file of its
+  own, so nothing is saved until the person confirms.
 - **Disappearing messages are best effort.** Expiry is enforced by honest clients only. A modified
   client, a screenshot or a backup can keep anything.
 - **Same identity on two devices.** Unsupported. Restoring a backup on a second device while the

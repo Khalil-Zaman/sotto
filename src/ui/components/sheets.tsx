@@ -145,6 +145,7 @@ export function NewChatSheet({
         </div>
         {bad && <p role="alert" className="mt-2 text-sm text-red-600">That invite link is incomplete. Copy it again.</p>}
       </form>
+      <Button variant="ghost" className="mt-3 w-full" onClick={() => { onClose(); navigate({ name: 'import' }) }}>Import a WhatsApp chat</Button>
     </Sheet>
   )
 }

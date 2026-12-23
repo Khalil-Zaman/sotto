@@ -4,7 +4,7 @@ import { safetyCode } from '../../crypto/identity'
 import { provider } from '../../app/mailConfig'
 import { useController, useSnapshot } from '../context'
 import { formatBytes } from '../format'
-import { goBack } from '../router'
+import { goBack, navigate } from '../router'
 import { getTheme, setTheme, type Theme } from '../theme'
 import { Advanced, Avatar, Button, IconButton, Section, Sheet, Toggle, TopBar } from '../components/common'
 import { BackIcon, ChevronRight } from '../components/icons'
@@ -81,6 +81,12 @@ export function SettingsScreen() {
                   {t}
                 </button>
               ))}
+            </div>
+          </Section>
+
+          <Section title="Other apps">
+            <div className="py-3">
+              <Button variant="secondary" className="w-full" onClick={() => navigate({ name: 'import' })}>Import a WhatsApp chat</Button>
             </div>
           </Section>
 

@@ -66,6 +66,15 @@ best-effort limits. **Sotto can't detect or block screenshots or screen recordin
 can keep the data with a modified app. The sender can preview their own snaps. Keep sensitive
 material out of experimental rooms.
 
+### Bring in a WhatsApp chat
+
+In WhatsApp, use **Export chat**, then open **Settings → Import a WhatsApp chat** in Sotto and choose the file. On
+Android with Sotto installed, pick Sotto straight from WhatsApp's share list. Say which person is you, and the chat
+appears under your Sotto chats with its dates and photos, ready to search. Videos and voice notes aren't imported yet.
+
+Imported chats are read-only copies on this device. They aren't sent to anyone, and Sotto can't verify them: an export
+is a text file that anyone could have edited. They aren't included when you move chats to the installed app.
+
 ### Play together
 
 Each board and card game leaves one invitation in **Chat**. Tap it to jump back in. **Games**
