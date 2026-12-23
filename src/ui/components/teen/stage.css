@@ -1,0 +1,43 @@
+/* The cards and how they move. Colours come from the table around them. */
+.st-stage { position: absolute; inset: 0; z-index: 2; pointer-events: none; perspective: 1100px; }
+.st-card { position: absolute; top: 0; left: 0; display: block; width: var(--st-card); height: calc(var(--st-card) * 1.4); padding: 0; border: 0; background: none; color: inherit; cursor: default; touch-action: none; user-select: none; -webkit-user-select: none; will-change: transform; transition: transform .46s cubic-bezier(.22,.8,.28,1) var(--d); }
+.st-card[data-zone=hand] { pointer-events: auto; }
+.st-card[data-zone=trick] { transition-duration: .4s; transition-timing-function: cubic-bezier(.2,.75,.25,1.08); }
+.st-card[data-zone=pile] { transition: transform .42s cubic-bezier(.55,.05,.7,.5) var(--d), opacity .16s ease-in calc(var(--d) + .3s); opacity: 0; }
+.st-card.st-held { transition: none; z-index: 400 !important; cursor: grabbing; }
+.st-card.st-can { cursor: pointer; }
+.st-lift, .st-flip { display: block; width: 100%; height: 100%; }
+.st-flip { position: relative; transform-style: preserve-3d; transition: transform .42s cubic-bezier(.3,.6,.3,1) var(--d); }
+.st-down .st-flip { transform: rotateY(180deg); }
+.st-lift { transition: transform .14s ease-out; }
+@media (hover: hover) { .st-can:hover .st-lift { transform: translateY(-9px); } }
+.st-can:active .st-lift { transform: translateY(-5px) scale(1.03); }
+.st-card:focus-visible { outline: none; } .st-card:focus-visible .st-face { box-shadow: 0 0 0 4px #f0dcab, 0 0 0 7px #2a0d10; }
+.st-face, .st-back { position: absolute; inset: 0; display: block; overflow: hidden; border-radius: calc(var(--st-card) * .1); backface-visibility: hidden; -webkit-backface-visibility: hidden; box-shadow: 0 1px 2px #0005, 0 5px 12px -3px #0008, inset 0 0 0 1px #0000001c; }
+.st-face { background: linear-gradient(160deg, #fffefa, #fff9ec 60%, #f6ebd3); }
+.st-face > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.st-face b { position: absolute; top: 5.500%; left: 9.500%; min-width: .5em; text-align: center; font-size: calc(var(--st-card) * .45); font-weight: 600; line-height: 1; letter-spacing: -.02em; }
+.st-face b.ten { letter-spacing: -.1em; }
+.st-face::after { content: ''; position: absolute; inset: 0; background: #24100c; opacity: 0; transition: opacity .2s; }
+.st-dim .st-face::after { opacity: .52; }
+.st-red { color: #b3132b; } .st-black { color: #1b1416; }
+.st-suit { display: block; fill: currentColor; }
+.st-back { transform: rotateY(180deg); background: #fff9ec url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 140'%3E%3Cdefs%3E%3Cpattern id='p' width='14' height='14' patternUnits='userSpaceOnUse' patternTransform='rotate(45)'%3E%3Crect width='14' height='14' fill='%236b0d1a'/%3E%3Cpath d='M0 0H14V14H0Z' fill='none' stroke='%23cda85f' stroke-width='1'/%3E%3Ccircle cx='7' cy='7' r='1.700' fill='%23cda85f'/%3E%3C/pattern%3E%3C/defs%3E%3Crect x='6' y='6' width='88' height='128' rx='6' fill='url(%23p)' stroke='%23b98a3a' stroke-width='1.500'/%3E%3Ccircle cx='50' cy='70' r='23' fill='%23430610' stroke='%23f0dcab' stroke-width='1.500'/%3E%3Ccircle cx='50' cy='70' r='19' fill='none' stroke='%23cda85f'/%3E%3Cpath d='M50 55l4 11 11 4-11 4-4 11-4-11-11-4 11-4Z' fill='%23f0dcab'/%3E%3C/svg%3E") center / 100% 100%; }
+.st-best .st-face { box-shadow: 0 0 0 3px #f7e3b0, 0 0 26px 6px #f0c96b99, 0 8px 20px #0009; }
+.st-fresh .st-face { box-shadow: 0 0 0 3px #e2b85c, 0 0 18px 3px #f0c96b80; }
+
+/* A card leaves the table as it moves, and lands with some weight. */
+[data-zone=trick] .st-lift { animation: st-slap .42s ease-out; }
+[data-zone=hand] .st-lift, [data-zone=rival] .st-lift { animation: st-arrive .46s ease-out var(--d) backwards; }
+.st-shuffling [data-zone=deck] .st-lift { animation: st-riffle .24s ease-in-out .42s 2 alternate; }
+@keyframes st-slap { 0% { transform: scale(1); } 45% { transform: scale(1.2) rotate(4deg); } 82% { transform: scale(.965); } 100% { transform: none; } }
+@keyframes st-arrive { 40% { transform: scale(1.14) rotate(-5deg); } 100% { transform: none; } }
+@keyframes st-riffle { to { transform: translateX(calc(var(--side) * 62%)) rotate(calc(var(--side) * 7deg)); } }
+
+.st-fx { position: absolute; inset: 0; z-index: 6; width: 100%; height: 100%; pointer-events: none; }
+.st-inlay { position: absolute; inset: 0; width: 100%; height: 100%; color: #cda85f; opacity: .42; pointer-events: none; }
+/* The trump suit is announced large, then takes its place. */
+.st-herald { position: absolute; z-index: 4; top: 40%; left: 50%; width: min(38vw, 11rem); aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; pointer-events: none; opacity: 0; background: radial-gradient(#fffaf0 58%, #f0dcab); box-shadow: 0 0 0 3px #cda85f, 0 0 60px 20px #f0c96b66; animation: st-herald 1.15s cubic-bezier(.3,.7,.3,1) both; }
+.st-herald .st-suit { width: 62%; }
+@keyframes st-herald { 0% { transform: translate(-50%,-50%) scale(.3) rotateY(180deg); opacity: 0; } 28%, 62% { transform: translate(-50%,-50%) scale(1); opacity: 1; } 100% { transform: translate(-50%,-34vh) scale(.25); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .st-card, .st-flip { transition-duration: .01ms !important; transition-delay: 0s !important; } .st-lift, .st-herald { animation: none !important; } }

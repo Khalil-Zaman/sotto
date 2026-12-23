@@ -1,14 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  cardGames, dealText, face, handDone, joinText, options, playText, rank, suits, teenTarget, trick, trickWinner,
+  cardGames, dealText, handDone, joinText, options, playText, teenTarget, trick, trickWinner,
   type CardRound, type Table,
 } from '../../messaging/cards'
+import { navigate } from '../router'
 import { Avatar, Button } from './common'
+import { Face as CardFace, Inlay, Suit, suitNames } from './teen/art'
+import { isMuted, setMuted, wake } from './teen/fx'
+import type { View } from './teen/layout'
+import { Stage } from './teen/Stage'
 
 export type Face = { emoji: string; color: string } | undefined
 
-const red = (c: number) => c % 4 === 1 || c % 4 === 2
-const suitNames = ['Clubs', 'Diamonds', 'Hearts', 'Spades']
+/** This pack starts at the 7s, so the stage numbers its cards from there. */
+const LOW = 16
+const low = (c: number) => c - LOW
 
 /** Teen Do Paanch. The table fills the screen, with your cards always in reach at the bottom. */
 export function TeenTable({ round: r, self, name, busy, send, seed, avatar, again, againLabel, solo }: {
@@ -43,34 +49,59 @@ export function TeenTable({ round: r, self, name, busy, send, seed, avatar, agai
   const [scored, setScored] = useState(done)
   useEffect(() => {
     if (!done) return setScored(false)
-    const timer = setTimeout(() => setScored(true), 1600)
+    const timer = setTimeout(() => setScored(true), 1900)
     return () => clearTimeout(timer)
   }, [done])
   const seatProps = (i: number) => ({ t, i, name: who(i), face: r.players[i] === undefined ? undefined : avatar?.(r.players[i]!) })
 
+  const [root, setRoot] = useState<HTMLElement | null>(null)
+  const [dealt, setDealt] = useState(!!t?.teen && t.teen.trump !== undefined)
+  const [why, setWhy] = useState('')
+  const [quiet, setQuiet] = useState(isMuted)
+  useEffect(() => setWhy(''), [tip])
+  const latest = useRef(play)
+  latest.current = play
+  const view = useMemo((): View | undefined => {
+    if (!t) return
+    const g = t.teen!
+    const choosing = t.current === seat && !busy && g.trump !== undefined && !handDone(t)
+    return {
+      deal: `${t.seed}:${g.hand}`, hands: t.seats.map(s => s.hand.map(low)), stock: t.stock.map(low), played: g.seen.map(low), trick: t.pile.map(low),
+      opener: (g.hand + 1) % 3, trump: g.trump, seat: seat < 0 ? undefined : seat, at: me, choosing,
+      can: new Map(!choosing ? [] : options(t).flatMap(p => {
+        const c = p.action === 'play' ? p.cards[0]! : p.action === 'give' ? p.card : undefined
+        return c === undefined ? [] : [[low(c), () => latest.current(playText(p))] as const]
+      })),
+      fresh: c => c + LOW === g.given[seat] || (choosing && c + LOW === t.drawn),
+    }
+  }, [t, seat, me, busy])
   return (
     <>
-      <div className="teen">
-        <div className="flex items-start justify-between gap-2 px-3 pt-3">
+      <div className="teen" ref={setRoot} onPointerDown={wake}>
+        <div className="teen-rivals">
           <Player {...seatProps(left)} />
           {t && <div className="shrink-0 pt-1 text-center text-xs text-teal-100">
             <span className="block">Hand {t.teen!.hand + 1} of 3</span>
             {t.teen!.trump !== undefined && (
-              <span key={t.teen!.hand} aria-label={'Trumps: ' + suitNames[t.teen!.trump]} className="anim-pop mt-1 inline-flex items-center gap-1 rounded-full bg-white py-0.5 pr-2 pl-2 font-bold text-ink-900 shadow">
-                <span className={`text-xl leading-none ${red(t.teen!.trump) ? 'text-rose-700' : ''}`}>{suits[t.teen!.trump]}</span>Trumps
+              <span key={t.teen!.hand} role="img" aria-label={'Trumps: ' + suitNames[t.teen!.trump]} className="anim-pop mt-1 inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 font-bold text-ink-900 shadow">
+                <Suit s={t.teen!.trump} className="size-5" />Trumps
               </span>
             )}
           </div>}
           <Player {...seatProps(right)} flip />
         </div>
-        {t ? <Middle t={t} scored={done && scored} me={me} left={left} right={right} seat={seat} who={who} busy={busy} play={play} again={again} againLabel={againLabel} solo={solo} />
+        {t ? <Middle t={t} seat={seat} who={who} busy={busy} play={play} dealt={dealt} why={why} scored={done && scored} />
           : <Lobby r={r} seat={seat} busy={busy} who={who} join={() => once(joinText(seed(r.id)), r.id)} deal={() => once(dealText(r.moves, seed(r.id)), tip)} />}
-        <div className="flex items-center justify-center px-3"><Player {...seatProps(me)} wide /></div>
-        {t && seat >= 0 ? <Hand t={t} seat={seat} busy={busy} play={play} /> : <div className="h-4" />}
+        <div className="teen-me"><Player {...seatProps(me)} wide /></div>
+        <div className={t ? 'teen-tray' : 'h-4'} data-tray />
+        {t && view && root && <Stage view={view} table={root} name={who} ready={setDealt} celebrate={done && scored && t.winners.includes(seat)}
+          blocked={() => { const led = trick(t)[0]; if (led !== undefined) setWhy(`${suitNames[led % 4]} was led, and you have some`) }} />}
+        {t && done && scored && <Score t={t} seat={seat} who={who} busy={busy} play={play} again={again} againLabel={againLabel} solo={solo} />}
       </div>
       <details className="mt-3 px-1 text-sm">
         <summary className="min-h-11 cursor-pointer py-2.5 font-semibold">How to play</summary>
         <p className="leading-relaxed">{cardGames.teen.rules}</p>
+        <Button variant="secondary" className="mt-3" onClick={() => { setMuted(!quiet); setQuiet(!quiet) }}>{quiet ? 'Turn sound on' : 'Turn sound off'}</Button>
         {!solo && <p className="mt-2 text-xs">Hands are hidden on screen, but anyone with the chat history can work them out. Play with people you trust.</p>}
       </details>
     </>
@@ -85,16 +116,17 @@ function Player({ t, i, name, face, flip, wide }: { t?: Table; i: number; name: 
   const active = !!t && t.current === i && !handDone(t)
   return (
     <div className={`flex min-w-0 items-center gap-2 ${wide ? '' : 'flex-1'} ${flip ? 'flex-row-reverse text-right' : ''}`}>
-      <span className={`shrink-0 rounded-full p-0.5 transition ${active ? 'teen-active' : 'bg-white/15'}`}>
+      <span data-face={i} className={`shrink-0 rounded-full p-0.5 transition ${active ? 'teen-active' : 'bg-white/15'}`}>
         <Avatar emoji={face?.emoji ?? '🙂'} color={face?.color ?? '#14b8a6'} size={wide ? 32 : 40} />
       </span>
       <span className={`flex min-w-0 flex-col ${flip ? 'items-end' : ''}`}>
         <span className="block max-w-full truncate text-sm font-semibold">{name}</span>
-        {g && <span role="img" aria-label={`${name}: ${won} of ${need} tricks`} className={`flex flex-wrap items-center gap-[3px] pt-0.5 ${wide ? '' : 'w-[52px]'} ${flip ? 'flex-row-reverse' : ''}`}>
+        {g && <span role="img" aria-label={`${name}: ${won} of ${need} tricks`} className={`flex flex-wrap items-center gap-[3px] pt-0.5 ${flip ? 'flex-row-reverse' : ''}`}>
           {Array.from({ length: Math.max(need, won) }, (_, n) => (
             <span key={n} className={`${wide ? 'size-2.5' : 'size-2'} shrink-0 rounded-full ${n >= need ? 'bg-emerald-300' : n < won ? 'bg-amber-300' : 'border border-white/60'}`} />
           ))}
         </span>}
+        {g && <span className="text-xs text-teal-50">Total {g.totals[i]! + (handDone(t!) ? 0 : won)}</span>}
       </span>
     </div>
   )
@@ -108,61 +140,44 @@ function Lobby({ r, seat, busy, who, join, deal }: { r: CardRound; seat: number;
   const missing = 3 - r.players.length
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-      <div className="flex -space-x-3" aria-hidden>
-        {[46, 47, 45].map((c, i) => <span key={c} className={['-rotate-12', '-translate-y-1', 'rotate-12'][i]}><Card c={c} /></span>)}
-      </div>
+      <div className="teen-fan" aria-hidden>{[26, 31, 22].map(c => <span key={c}><CardFace c={c} /></span>)}</div>
       <Status>{missing ? `Waiting for ${missing} more` : seat === 0 ? 'Everyone’s here' : seat > 0 ? `Waiting for ${who(0)} to deal` : 'Table full'}</Status>
       {seat === 0 ? <Button className="min-h-12 w-full max-w-xs text-lg" disabled={busy || missing > 0} onClick={deal}>Deal cards</Button>
         : seat < 0 && missing > 0 && <Button className="min-h-12 w-full max-w-xs text-lg" disabled={busy} onClick={join}>Join table</Button>}
+      {seat >= 0 && missing > 0 && <Button variant="secondary" className="min-h-12 w-full max-w-xs" onClick={() => navigate({ name: 'solo', game: 'teen' })}>Play the computer instead</Button>}
     </div>
   )
 }
 
-function Middle({ t, scored, me, left, right, seat, who, busy, play, again, againLabel, solo }: {
-  t: Table; scored: boolean; me: number; left: number; right: number; seat: number; who: (i: number) => string
-  busy: boolean; play: (text: string) => void; again?: () => void; againLabel?: string; solo?: boolean
+function Middle({ t, seat, who, busy, play, dealt, why, scored }: {
+  t: Table; seat: number; who: (i: number) => string; busy: boolean; play: (text: string) => void; dealt: boolean; why: string; scored: boolean
 }) {
   const g = t.teen!
   const mine = t.current === seat
   const turn = who(t.current)
-  if (scored) return <Score t={t} seat={seat} who={who} busy={busy} play={play} again={again} againLabel={againLabel} solo={solo} />
-  if (g.trump === undefined) return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3">
-      <Status>{mine ? 'Pick trumps' : `${turn} is picking trumps`}</Status>
-      {mine && <div className="flex gap-2">
-        {[3, 2, 0, 1].map(suit => (
-          <button key={suit} aria-label={suitNames[suit]} disabled={busy} onClick={() => play(playText({ action: 'trump', suit }))}
-            className={`grid size-16 place-items-center rounded-2xl bg-white text-4xl shadow-lg transition active:scale-95 ${red(suit) ? 'text-rose-700' : 'text-ink-900'}`}>{suits[suit]}</button>
-        ))}
-      </div>}
-    </div>
-  )
-  const swap = g.swaps[0]
-  if (swap) return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3">
-      {mine && <span key={t.drawn} className="anim-pop"><Card c={t.drawn!} /></span>}
-      <Status>{mine ? `You took this from ${who(swap.from)}. Tap a card to give back.`
-        : swap.from === seat ? `${turn} took one of your cards` : `${turn} is swapping a card with ${who(swap.from)}`}</Status>
-    </div>
-  )
-  const done = t.pile.length === 3
-  const winner = done ? trickWinner(t.pile, g.trump) : -1
-  const taker = (t.leader + winner) % 3
-  const led = trick(t)[0]
-  const follow = mine && led !== undefined && t.seats[seat]!.hand.some(c => c % 4 === led % 4)
-  const spots: Record<number, string> = { [me]: 'teen-bottom', [left]: 'teen-left', [right]: 'teen-right' }
+  const line = () => {
+    if (!dealt) return 'Shuffling'
+    if (g.trump === undefined) return mine ? 'Pick trumps' : `${turn} is picking trumps`
+    const swap = g.swaps[0]
+    if (swap) return mine ? `Tap a card to give back to ${who(swap.from)}` : swap.from === seat ? `${turn} took one of your cards` : `${turn} is swapping with ${who(swap.from)}`
+    if (why) return why
+    if (t.pile.length === 3) return `${who((t.leader + trickWinner(t.pile, g.trump)) % 3)} won it${mine && !handDone(t) ? '. Lead a card' : ''}`
+    if (!mine) return `Waiting for ${turn}`
+    const led = trick(t)[0]
+    if (led === undefined) return 'You lead'
+    return t.seats[seat]!.hand.some(c => c % 4 === led % 4) ? <>Your turn. Follow {suitNames[led % 4]!.toLowerCase()} <Suit s={led % 4} className="teen-led" /></> : 'Your turn. Play anything'
+  }
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="relative min-h-0 flex-1" role="group" aria-label="Trick">
-        {t.pile.map((c, i) => {
-          const from = (t.leader + i) % 3
-          return <span key={c} role="img" aria-label={`${who(from)}: ${face(c)}${i === winner ? ', won the trick' : ''}`} className={`teen-spot ${spots[from]} ${done && i !== winner ? 'opacity-55' : ''}`}><Card c={c} won={i === winner} /></span>
-        })}
+    <div className="teen-middle">
+      <div className="teen-arena" data-arena>
+        <Inlay />
+        {g.trump === undefined && mine && dealt && <div className="teen-suits">
+          {[3, 2, 0, 1].map(suit => (
+            <button key={suit} aria-label={suitNames[suit]} disabled={busy} onClick={() => play(playText({ action: 'trump', suit }))}><Suit s={suit} /></button>
+          ))}
+        </div>}
       </div>
-      <Status>
-        {done ? `${who(taker)} won it${mine && !handDone(t) ? '. Lead a card' : ''}`
-          : !mine ? `Waiting for ${turn}` : led === undefined ? 'You lead' : follow ? `Your turn · follow ${suits[led % 4]}` : 'Your turn · play anything'}
-      </Status>
+      {scored ? <p className="text-[15px]">&nbsp;</p> : <Status>{line()}</Status>}
     </div>
   )
 }
@@ -175,7 +190,7 @@ function Score({ t, seat, who, busy, play, again, againLabel, solo }: {
   const next = () => play(playText(options(t)[0]!))
   const names = t.winners.map(who).join(' & ')
   return (
-    <div className="flex flex-1 items-center justify-center px-4">
+    <div className="teen-scrim">
       <div className="teen-score w-full max-w-sm rounded-3xl bg-white p-5 text-ink-900 shadow-2xl">
         <p role="status" className="mb-3 text-center text-xl font-bold">
           {over ? t.winners.length > 1 ? `🤝 ${names} tied` : `🏆 ${names} won!` : `Hand ${g.hand + 1} done`}
@@ -200,35 +215,5 @@ function Score({ t, seat, who, busy, play, again, againLabel, solo }: {
         </div>
       </div>
     </div>
-  )
-}
-
-function Hand({ t, seat, busy, play }: { t: Table; seat: number; busy: boolean; play: (text: string) => void }) {
-  const g = t.teen!
-  const active = t.current === seat && !busy && g.trump !== undefined && !handDone(t)
-  const plays = new Map(!active ? [] : options(t).map(p => [p.action === 'play' ? p.cards[0]! : p.action === 'give' ? p.card : -1, playText(p)] as const))
-  // Trumps first, then suits in alternating colours, high to low.
-  const order = [3, 2, 0, 1].sort((a, b) => Number(b === g.trump) - Number(a === g.trump))
-  const cards = [...t.seats[seat]!.hand].sort((a, b) => order.indexOf(a % 4) - order.indexOf(b % 4) || rank(b) - rank(a))
-  const split = cards.length > 6 ? Math.ceil(cards.length / 2) : cards.length
-  return (
-    <section aria-label="Your cards" className="teen-hand">
-      {[cards.slice(0, split), cards.slice(split)].map((row, n) => !!row.length && (
-        <div key={n} className={`flex justify-center gap-1 ${row.length > 5 ? 'teen-six' : ''}`}>
-          {row.map(c => (
-            <button key={c} aria-label={face(c)} disabled={!plays.has(c)} onClick={() => play(plays.get(c)!)}
-              className={`teen-in rounded-[calc(var(--card)*.14)] transition ${active ? plays.has(c) ? '-translate-y-1 active:scale-95' : 'brightness-[.55]' : ''} ${c === g.given[seat] || (c === t.drawn && active) ? 'ring-3 ring-amber-300' : ''}`}><Card c={c} /></button>
-          ))}
-        </div>
-      ))}
-    </section>
-  )
-}
-
-function Card({ c, won }: { c: number; won?: boolean }) {
-  return (
-    <span className={`teen-card ${red(c) ? 'text-rose-700' : 'text-ink-900'} ${won ? 'ring-4 ring-amber-300' : ''}`}>
-      <span className="teen-rank">{face(c).slice(0, -1)}</span><span className="teen-suit">{suits[c % 4]}</span>
-    </span>
   )
 }

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { createChat, messages, openInvite, person, type Person } from './helpers'
 
-const hand = (p: Person) => p.page.getByLabel('Your cards')
+const hand = (p: Person) => p.page.getByRole('group', { name: 'Cards' })
 
 test('three people play a hand of Teen Do Paanch on one screen, and pick up after a reload', async ({ browser }) => {
   test.setTimeout(120_000)
@@ -23,21 +23,21 @@ test('three people play a hand of Teen Do Paanch on one screen, and pick up afte
   }
   await button(alice, 'Deal cards').click()
   const picker = (await Promise.all(people.map(async p => {
-    await expect(hand(p).getByRole('button')).toHaveCount(5)
+    await expect(hand(p).locator('[data-zone=hand]')).toHaveCount(5)
     return p.page.getByRole('status').filter({ hasText: 'Pick trumps' }).count()
   }))).indexOf(1)
   expect(picker).toBeGreaterThan(0) // the player after the dealer
-  await button(people[picker]!, 'Spades').click()
+  await button(people[picker]!, /^Spades$/).click()
   for (const p of people) {
-    await expect(hand(p).getByRole('button')).toHaveCount(10)
+    await expect(hand(p).locator('[data-zone=hand]')).toHaveCount(10)
     await expect(p.page.getByLabel('Trumps: Spades')).toBeVisible()
-    await expect(hand(p).getByRole('button').last()).toBeInViewport({ ratio: 1 })
-    await expect(hand(p).getByRole('button').first()).toBeInViewport({ ratio: 1 })
+    await expect(hand(p).locator('[data-zone=hand]').last()).toBeInViewport({ ratio: 1 })
+    await expect(hand(p).locator('[data-zone=hand]').first()).toBeInViewport({ ratio: 1 })
   }
   const turn = async () => {
     let at = -1
     await expect.poll(async () => {
-      const open = await Promise.all(people.map(p => hand(p).locator('button:enabled').count()))
+      const open = await Promise.all(people.map(p => hand(p).locator('.st-can').count()))
       at = open.findIndex(n => n > 0)
       return open.filter(n => n > 0).length
     }).toBe(1) // never two players at once
@@ -45,18 +45,18 @@ test('three people play a hand of Teen Do Paanch on one screen, and pick up afte
   }
   for (let i = 0; i < 30; i++) {
     const p = await turn()
-    const before = await hand(p).getByRole('button').count()
+    const before = await hand(p).locator('[data-zone=hand]').count()
     await p.page.waitForTimeout(350) // a second tap this soon is ignored
-    await hand(p).locator('button:enabled').first().click()
-    await expect(hand(p).getByRole('button')).toHaveCount(before - 1)
+    await hand(p).locator('.st-can').first().click()
+    await expect(hand(p).locator('[data-zone=hand]')).toHaveCount(before - 1)
     if (i === 1) {
       await p.page.screenshot({ path: test.info().outputPath('teen.png') })
       await p.page.reload()
       await messages(p.page).filter({ hasText: 'Teen Do Paanch · Join the table' }).click()
-      await expect(hand(p).getByRole('button')).toHaveCount(before - 1)
+      await expect(hand(p).locator('[data-zone=hand]')).toHaveCount(before - 1)
     }
   }
-  await expect(alice.page.getByRole('group', { name: 'Trick' }).getByRole('img')).toHaveCount(3) // the last one can be seen
+  await expect(alice.page.getByRole('group', { name: 'Cards' }).getByRole('img')).toHaveCount(3) // the last one can be seen
   for (const p of people) await expect(p.page.getByRole('status').filter({ hasText: 'Hand 1 done' })).toBeVisible()
   await expect(button(alice, 'Deal next hand')).toHaveCount(0)
   const dealer = people[picker]! // the deal moves on one seat
@@ -67,13 +67,13 @@ test('three people play a hand of Teen Do Paanch on one screen, and pick up afte
 
 test('plays Teen Do Paanch against the computer, and keeps the score until tapped', async ({ page }) => {
   await page.goto('./#/solo/teen')
-  const cards = page.getByLabel('Your cards').locator('button')
+  const cards = page.locator('.st-card[data-zone=hand]')
   await expect(page.getByLabel(/^Trumps: /)).toBeVisible()
   for (let left = 10; left > 0; left--) {
     await expect(cards).toHaveCount(left)
-    await cards.and(page.locator(':enabled')).first().click({ timeout: 15_000, delay: 20 })
+    await cards.and(page.locator('.st-can')).first().click({ timeout: 15_000, delay: 20 })
     await expect(async () => {
-      if (await cards.count() === left) await cards.and(page.locator(':enabled')).first().click({ timeout: 500 })
+      if (await cards.count() === left) await cards.and(page.locator('.st-can')).first().click({ timeout: 500 })
       expect(await cards.count()).toBe(left - 1)
     }).toPass()
   }
