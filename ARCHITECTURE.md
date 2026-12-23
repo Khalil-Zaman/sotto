@@ -313,6 +313,11 @@ Teen Do Paanch (3-2-5) plays three hands in one table. Each hand is shuffled fro
 and cards owed from the hand before are drawn unseen from the same seed. The card given back is named in the signed
 move, but the interface shows it only as "Gave back a card".
 
+`ui/components/teen/` draws that table. All thirty cards are always on the page. `layout.ts` works out where each one
+belongs from the state of the game, and `Stage.tsx` moves it there, so dealing, playing, swapping and collecting are the
+same mechanism. Artwork, sounds and particles are generated, with nothing to download. Face-down cards never carry
+their value in the page.
+
 Ludo (`messaging/ludo.ts`) uses the same lobby, seats and seed as the card games. Roll number *n* is a hash of the
 seed and *n*, so nobody can choose or reroll it, though a modified app could look ahead. The host's start message
 names how many seats the computer takes. Computer turns aren't messages: every device works them out as part of the

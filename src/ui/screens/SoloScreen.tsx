@@ -10,6 +10,7 @@ import { allGames, findGames, isChallenge } from '../gameSearch'
 import { botName } from '../../messaging/ludo'
 import { GameSearch } from '../components/GameSearch'
 import { botFace, fullTable, GameTile } from '../components/GameTile'
+import { GATHER } from '../components/teen/Stage'
 import { StrategyBoard } from '../components/StrategyBoard'
 import { Button, IconButton, TopBar } from '../components/common'
 import { goBack, navigate } from '../router'
@@ -78,13 +79,15 @@ function Play({ game }: { game: SoloGame }) {
   useEffect(() => { if (isLudo(game)) localStorage.setItem(lastLudo, game) }, [game])
   useEffect(() => {
     if (!waiting || (table && handDone(table))) return // the score waits for a tap
-    // A short pause so each move can be followed.
+    // A short pause so each move can be followed, and longer while cards are being dealt.
+    const g = table?.teen
+    const dealing = !g ? 0 : g.trump === undefined ? GATHER + 1900 : g.swaps.length || !g.seen.length ? 2000 : table.pile.length === 3 ? 1750 : 0
     const timer = setTimeout(() => setSolo(s => {
       const move = botMove(s)
       return move ? { ...s, moves: [...s.moves, move] } : s
-    }), table?.pile.length === 3 && teen ? 1600 : table && /^Flipped|Took the pile|burned/i.test(table.last) ? 2500 : table ? 900 : 500)
+    }), dealing || (table && /^Flipped|Took the pile|burned/i.test(table.last) ? 2500 : table ? 900 : 500))
     return () => clearTimeout(timer)
-  }, [waiting, solo, table, teen])
+  }, [waiting, solo, table])
   const send = (text: string) => setSolo(s => {
     const next = { ...s, moves: [...s.moves, text] }
     return soloRound(next) ? next : s
