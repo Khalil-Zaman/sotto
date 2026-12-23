@@ -17,6 +17,8 @@ export interface Round {
   cells: string[]
   moves: string[]
   winning: number[]
+  /** Where the latest piece went */
+  last?: number
 }
 
 export function turn(r: Round) {
@@ -97,6 +99,7 @@ export function replay(messages: Pick<MessageView, 'id' | 'from' | 'text' | 'rep
       r.cells[i] = turn(r) ? 'O' : 'X'
       r.moves.push(m.id)
       r.winning = winningLine(r, i)
+      r.last = i
       byMessage.set(m.id, r)
       break
     }

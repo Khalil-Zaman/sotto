@@ -51,6 +51,24 @@ export function readDrawing(snap: Pick<Snap, 'mode' | 'caption' | 'from'>, notes
 export const snapOver = (s: Pick<Snap, 'mode' | 'caption' | 'from'>, notes: Note[] = []) =>
   readDrawing(s, notes)?.over ?? notes.some(n => n.from === s.from && !!n.award)
 
+/** Other names for the same thing, so a right answer isn't refused. */
+const also: Record<string, string[]> = {
+  aeroplane: ['airplane', 'plane', 'aircraft'], backpack: ['rucksack'], bicycle: ['bike'], crocodile: ['alligator'],
+  donut: ['doughnut'], 'fire engine': ['fire truck'], glasses: ['spectacles'], lollipop: ['lolly'], present: ['gift'], rabbit: ['bunny'],
+}
+const filler = new Set('a an and i id im is it its s maybe my of probably say some that thats the there think this'.split(' '))
+
+/**
+ * What to send for a guess. "It's a cat" and "cats" mean "cat", so that word is
+ * sent. Every device, including older ones, then agrees who was right.
+ */
+export function tidyGuess(d: Drawing | undefined, text: string) {
+  if (!d?.word) return text
+  const said = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w && !filler.has(w)).join('')
+  const right = [d.word, ...(also[d.word] ?? [])].map(plain)
+  return right.some(w => said === w || said === w + 's' || said === w + 'es') ? d.word : text
+}
+
 function edits(a: string, b: string) {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i)
   for (let i = 1; i <= a.length; i++) {

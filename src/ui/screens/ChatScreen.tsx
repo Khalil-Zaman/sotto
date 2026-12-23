@@ -346,6 +346,7 @@ function MessageList({
                 )}
                 {'parts' in m ? (
                   <SnapCard snap={m} self={selfPub} name={nameOf} showName={isGroup && firstOfRun} over={snapOver(m, room.notes.get(m.id))}
+                    replies={m.mode === 'hunt' ? room.snaps.filter(x => x.replyTo === m.id && x.from !== m.from).length : room.notes.get(m.id)?.filter(n => n.from !== m.from).length}
                     open={() => onSnap(m.id)} onReact={(emoji, on) => onReact(m, emoji, on)} />
                 ) : <Bubble
                   game={game}

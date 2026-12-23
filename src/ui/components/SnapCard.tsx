@@ -9,8 +9,8 @@ export const inline = (s: Snap) => !s.to && (s.mode === 'keep' || s.mode === 'da
 const extra: Partial<Record<Snap['mode'], string>> = { once: ' · view once', ten: ' · 10 seconds', story: ' · story' }
 
 /** A photo, video, voice note or creative game in its place in the conversation. */
-export function SnapCard({ snap: s, self, name, showName, over, open, onReact }: {
-  snap: Snap; self: string; name: (pub: string) => string; showName: boolean; over: boolean; open: () => void
+export function SnapCard({ snap: s, self, name, showName, over, replies = 0, open, onReact }: {
+  snap: Snap; self: string; name: (pub: string) => string; showName: boolean; over: boolean; replies?: number; open: () => void
   onReact: (emoji: string, on: boolean) => void
 }) {
   const mine = s.from === self
@@ -19,7 +19,7 @@ export function SnapCard({ snap: s, self, name, showName, over, open, onReact }:
   const icon = challenge(s.mode) ? { draw: '🎨', caption: '💬', hunt: '🔎' }[s.mode] : gone ? '✓' :
     label === 'Video' ? '🎥' : label === 'Voice note' ? '🎙️' : '📷'
   const opened = s.opened.filter(p => p !== s.from)
-  const detail = challenge(s.mode) ? over ? 'Finished' : mine ? 'Tap to see how it’s going' : s.mode === 'draw' ? 'Tap to guess' : 'Tap to join in' :
+  const detail = challenge(s.mode) ? over ? 'Finished' : mine ? replies ? `${replies} ${{ draw: 'guess', caption: 'caption', hunt: 'photo' }[s.mode]}${replies === 1 ? '' : s.mode === 'draw' ? 'es' : 's'} · Tap to see` : 'Nobody has replied yet' : s.mode === 'draw' ? 'Tap to guess' : 'Tap to join in' :
     gone ? 'Opened' :
     mine ? opened.length ? 'Opened by ' + opened.map(name).join(', ') : s.queued || s.acked ? s.mode === 'story' ? 'Added to the story' : 'Not opened yet' : 'Waiting to send' :
     (label === 'Voice note' ? 'Tap to listen' : 'Tap to view') + (extra[s.mode] ?? '')

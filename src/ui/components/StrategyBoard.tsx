@@ -48,6 +48,7 @@ export function StrategyBoard({ round, self, name, busy, send }: {
   const [selected, select] = useState<number | undefined>(pos.forced)
   const [promotion, promote] = useState<Step[]>([])
   const [confirm, setConfirm] = useState(false)
+  const [stuck, setStuck] = useState(false)
   const seat = players.indexOf(self)
   const flipped = seat === 1 || (players.length === 1 && seat < 0)
   const enabled = !busy && !confirm && canMove(round, self)
@@ -59,9 +60,12 @@ export function StrategyBoard({ round, self, name, busy, send }: {
   }
   const status = gameStatus(round, self, name)
   const jump = kind === 'checkers' && pos.legal[0]?.capture
-  const hint = pos.result ? 'Game over' : !enabled ? (seat < 0 ? 'Watching' : 'Waiting for a move') :
+  const hint = pos.result ? 'Game over' : confirm ? 'Resigning gives your opponent the win.' :
+    !enabled ? seat >= 0 ? 'Waiting for a move' : players.length === 1 ? `You can join after ${name(players[0]!)}’s first move.` : 'Watching' :
+    stuck && pos.check !== undefined ? 'You’re in check. Move your king, block the check or take the piece.' :
+    stuck && !jump && pos.forced === undefined ? 'That piece can’t move right now.' :
     pos.forced !== undefined ? 'Finish the jump with the same piece.' :
-    jump ? 'Capture required. Move a highlighted piece.' :
+    jump ? 'You must capture. Move a highlighted piece.' :
     selected === undefined ? 'Tap a piece to see its moves.' : 'Choose a destination.'
   return <>
     <div className="flex items-center gap-3 text-sm">
@@ -82,19 +86,21 @@ export function StrategyBoard({ round, self, name, busy, send }: {
         const p = pos.cells[i]!
         const moves = options.filter(m => m.to === i)
         const start = pos.legal.some(m => m.from === i)
+        const own = !!p && (p === p.toUpperCase()) === (pos.side === 0)
         const active = i === selected
         const last = i === pos.last?.from || i === pos.last?.to
         const label = p ? sides[p === p.toUpperCase() ? 0 : 1] + ' ' + names[p.toLowerCase()] : 'empty'
         const dark = (Math.floor(i / 8) + i) % 2
         return <button key={i} type="button" aria-pressed={active}
           aria-label={square(i) + ', ' + label + (moves.length ? moves[0]!.capture ? ', capture' : ', move here' : '')}
-          disabled={!enabled || !!promotion.length || (!start && !moves.length)}
+          disabled={!enabled || !!promotion.length || (!own && !moves.length)}
           className={['strategy-cell', dark && 'deep', last && 'recent', active && 'chosen',
             pos.check === i && 'checked', enabled && jump && start && 'must-jump'].filter(Boolean).join(' ')}
           onClick={() => {
+            setStuck(!start && !moves.length)
             if (moves.length > 1) promote(moves)
             else if (moves[0]) move(moves[0])
-            else select(active ? pos.forced : i)
+            else select(active || !start ? pos.forced : i)
           }}>
           {p && <Token piece={p} kind={kind} />}
           {moves.length > 0 && <span className={moves[0]!.capture ? 'board-capture' : 'board-dot'} />}
@@ -103,13 +109,13 @@ export function StrategyBoard({ round, self, name, busy, send }: {
         </button>
       })}
     </div>
-    {promotion.length ? <div className="mt-2 flex items-center justify-between gap-1" role="group" aria-label="Choose promotion">
+    {promotion.length ? <><p className="mt-2 text-center text-sm">Choose a piece.</p><div className="mt-2 flex items-center justify-between gap-1" role="group" aria-label="Choose promotion">
       {promotion.map(m => <button key={m.promotion} className="size-12 rounded-lg bg-brand-700" disabled={busy}
         aria-label={'Promote to ' + names[m.promotion!]} onClick={() => move(m)}>
         <Token kind="chess" piece={pos.side ? m.promotion! : m.promotion!.toUpperCase()} />
       </button>)}
       <button className="p-2 text-sm font-semibold" onClick={() => promote([])}>Cancel</button>
-    </div> : <p className="mt-2 text-center text-sm">{hint}</p>}
+    </div></> : <p className="mt-2 text-center text-sm">{hint}</p>}
     <div className="mt-1 flex items-center justify-between gap-2 text-sm text-slate-600 dark:text-slate-300">
       <span>{pos.last && 'Last move · ' + square(pos.last.from) + '–' + square(pos.last.to)}</span>
       {!pos.result && seat >= 0 && players.length === 2 && (confirm ? <div className="flex gap-4">

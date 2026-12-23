@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { nearly, readDrawing, wordClue, words } from './drawing'
+import { nearly, readDrawing, tidyGuess, wordClue, words } from './drawing'
 
 const snap = (word: string) => ({ mode: 'draw' as const, from: 'drawer', caption: wordClue(word) })
 const say = (id: string, from: string, text: string, award?: string) => ({ id, from, text, ...(award ? { award } : {}) })
@@ -42,4 +42,13 @@ it('hints at a near miss, but not at a different word', () => {
   const near = (word: string, guess: string) => nearly(readDrawing(snap(word), [])!, guess)
   for (const [word, guess] of [['elephant', 'elefant'], ['carrot', 'carrots'], ['ice cream', 'cream'], ['fire engine', 'Fire']]) expect(near(word!, guess!)).toBe(true)
   for (const [word, guess] of [['cat', 'bat'], ['elephant', 'giraffe'], ['boat', 'ship'], ['cat', '!'], ['cat', 'the cat']]) expect(near(word!, guess!)).toBe(false)
+})
+
+it('accepts a right answer in a sentence, in the plural or by its other name', () => {
+  const tidy = (word: string, guess: string) => tidyGuess(readDrawing(snap(word), [])!, guess)
+  for (const [word, guess] of [['cat', "it's a cat"], ['cat', 'Is it a cat?'], ['cat', 'cats'], ['traffic light', 'I think it is a traffic light'],
+    ['donut', 'doughnut'], ['rabbit', 'a bunny'], ['present', 'gifts'], ['bus', 'buses']]) expect(tidy(word!, guess!)).toBe(word)
+  // Listing everything isn't a guess, and a wrong one is sent as typed.
+  for (const guess of ['cat dog bird', "It's a dog", 'catch', 'not a cat']) expect(tidy('cat', guess)).toBe(guess)
+  expect(tidyGuess(undefined, "it's a cat")).toBe("it's a cat")
 })

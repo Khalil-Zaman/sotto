@@ -84,7 +84,7 @@ export function Snaps({ room, engine, page, select }: {
   const game = challenge(making ? page.create : current?.mode ?? 'keep')
   const full = game || !making || editing
   const title = making ? challenge(page.create) ? modeName[page.create] : page.replyTo ? 'Reply with a photo' : 'Send a snap' :
-    current ? name(current.from) : 'Snap'
+    current ? challenge(current.mode) ? modeName[current.mode] : name(current.from) : 'Snap'
   const leave = () => select(null)
   return (
     <Sheet full={full} dark={full && !game} open title={title} onClose={leave}>
@@ -135,6 +135,7 @@ function DrawingStatus({ drawing: d, mine, name, reveal }: {
 }) {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [sure, setSure] = useState(false)
   if (d.over) return <p role="status" className="text-center text-lg font-bold">
     {d.winner ? `🏆 ${name(d.winner)} got it!` : 'Nobody got it.'}{d.word && ` It was “${d.word}”.`}
   </p>
@@ -145,10 +146,11 @@ function DrawingStatus({ drawing: d, mine, name, reveal }: {
   return <div className="text-center">
     <p role="status">You drew <b>{d.word}</b>. Waiting for someone to guess it.</p>
     {d.word && <button className="p-2 font-semibold text-brand-700 dark:text-brand-100" disabled={busy} onClick={() => {
+      if (!sure) return setSure(true)
       setBusy(true)
       setFailed(false)
       void reveal().catch(() => setFailed(true)).finally(() => setBusy(false))
-    }}>Reveal the word</button>}
+    }}>{sure ? 'Tap again to end the game' : 'Reveal the word'}</button>}
     {failed && <p role="alert">Couldn’t reveal it. Try again.</p>}
   </div>
 }
@@ -238,6 +240,13 @@ function Viewer({ snap: s, room, engine, self, name, select, next, back: leave }
   const drawing = readDrawing(s, notes)
   const ended = drawing ? drawing.over : !!winner
   const original = room.messages.find(m => m.id === s.replyTo)
+  const won = winner && (notes.find(n => n.id === winner) ?? replies.find(x => x.id === winner))?.from
+  const thing = s.mode === 'hunt' ? 'photo' : 'caption'
+  const joined = (s.mode === 'hunt' ? replies : notes).some(x => x.from === self)
+  const waiting = !(s.mode === 'hunt' ? replies : notes).some(x => x.from !== s.from)
+  const challengeStatus = ended ? won ? `🏆 ${name(won)} won!` : 'Finished' :
+    mine ? waiting ? `Waiting for ${thing}s. You pick the winner.` : `Pick the best ${thing}.` :
+    joined ? `Sent! ${name(s.from)} picks the winner.` : s.mode === 'hunt' ? `Send a photo of it. ${name(s.from)} picks the winner.` : `Suggest a caption. ${name(s.from)} picks the winner.`
   return (
     <div className="space-y-3 text-sm">
       {original && <p className="truncate">Reply to {name(original.from)} · {original.text}</p>}
@@ -246,8 +255,9 @@ function Viewer({ snap: s, room, engine, self, name, select, next, back: leave }
       {direct ? <><Clip blob={direct.blob} /><p className="break-words">{direct.caption}</p></> : <Content snap={shown} />}
       {one && <ScreenshotNote name={s.to ? name(s.from) : 'Everyone here'} />}
       {challenge(s.mode) ? <>
+        {s.mode !== 'draw' && <p role="status" className="text-center text-lg font-bold">{challengeStatus}</p>}
         {s.mode === 'hunt' && <>
-          {!mine && !winner && <Button onClick={() => select({ create: 'keep', replyTo: s.id })}>Submit a photo</Button>}
+          {!mine && !winner && <Button onClick={() => select({ create: 'keep', replyTo: s.id })}>{replies.some(x => x.from === self) ? 'Submit another photo' : 'Submit a photo'}</Button>}
           {replies.map(x => <div key={x.id} className="my-2">
             <Content snap={x} />
             <b>{name(x.from)} {winner === x.id && '🏆 Winner'}</b>
@@ -260,8 +270,9 @@ function Viewer({ snap: s, room, engine, self, name, select, next, back: leave }
         {s.mode === 'draw' && ended && <Button className="w-full" onClick={() => select({ create: 'draw' })}>
           {drawing?.winner === self ? 'Your turn to draw' : 'Draw the next one'}
         </Button>}
+        {s.mode !== 'draw' && ended && <Button className="w-full" onClick={() => select({ create: s.mode })}>Start another</Button>}
         <Thread drawing={drawing} unchecked={s.mode === 'draw' && !drawing && !mine && !ended ? name(s.from) : undefined} silent={s.mode === 'draw' && mine && !ended} voting={s.mode === 'caption'} root={s.id} room={room} engine={engine} judge={s.mode === 'hunt' ? undefined : s.from}
-          prompt={s.mode === 'draw' && !ended ? 'Guess the drawing' : s.mode === 'caption' ? 'Suggest a caption' : 'Game message'} />
+          prompt={s.mode === 'draw' && !ended ? 'Guess the drawing' : s.mode === 'caption' && !ended ? 'Suggest a caption' : 'Game message'} />
       </> : <>
         <div className="flex flex-wrap items-center gap-3">
           {[...new Set(['❤️','😂','🔥','😮','👏', ...s.reactions.map(r => r.emoji)])].map(emoji => <button key={emoji} aria-label={'React ' + emoji}

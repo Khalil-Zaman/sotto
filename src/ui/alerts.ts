@@ -18,6 +18,23 @@ const openSeat = (r: RoomGame, self: string) => !r.players.includes(self) && !ga
 const recent = (room: RoomView, r: RoomGame) => (room.messages.find(m => m.id === r.id)?.ts ?? 0) + week > Date.now()
 export const wantsYou = (room: RoomView, r: RoomGame, self: string) => myTurn(r, self) || (openSeat(r, self) && recent(room, r))
 
+/**
+ * A game of the same kind to join instead of starting another: one opened since
+ * this one ended, or one that was already waiting when this one was opened.
+ */
+export function otherGame(room: RoomView, r: RoomGame, self: string) {
+  const same = [...room.rounds.values()].filter(x => x.kind === r.kind && !gameOver(x) && recent(room, x))
+  const at = (x: RoomGame) => room.messages.findIndex(m => m.id === x.id)
+  const free = (x: RoomGame) => !x.players.includes(self) &&
+    (isCardRound(x) ? !x.table && x.players.length < cardGames[x.kind].max : x.players.length === 1)
+  if (gameOver(r)) return same.find(x => at(x) > at(r) && (x.players.includes(self) || free(x)))
+  if (r.players.length === 1 && r.players[0] === self) return same.find(x => at(x) < at(r) && free(x))
+}
+
+/** Nobody has touched it for a week. */
+export const stale = (room: RoomView, r: RoomGame) => !gameOver(r) && Math.max(room.messages.find(m => m.id === r.id)?.ts ?? 0,
+  room.gameLog.get(r.id)?.at(-1)?.ts ?? 0) + week < Date.now()
+
 function invites(room: RoomView, self: string) {
   return [...[...room.rounds.values()].filter(r => openSeat(r, self) && recent(room, r)).map(r => r.id),
     ...room.snaps.filter(s => challenge(s.mode) && s.from !== self && s.ts + week > Date.now() && !snapOver(s, room.notes.get(s.id)) &&

@@ -29,6 +29,8 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
   const [mode, setMode] = useState<Mode>(recipient && initial === 'keep' ? 'day' : initial)
   const [caption, setCaption] = useState(initial === 'hunt' ? dailyPrompt() : '')
   const draw = initial === 'draw'
+  const hunt = initial === 'hunt'
+  const [photo, setPhoto] = useState(false)
   const [choices, setChoices] = useState(threeWords)
   const [word, setWord] = useState('')
   const [inked, setInked] = useState(false)
@@ -96,6 +98,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
       original.current = image
       setClip(undefined)
       repaint(0)
+      setPhoto(true)
       setReady(true)
     } catch { setError('Choose a supported photo up to 20 MB.') }
     finally { setPending(false) }
@@ -169,15 +172,30 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
     ctx.stroke()
   }
 
+  /** A hunt without a photo still needs a picture. The task itself is its caption. */
+  const poster = () => {
+    const el = canvas.current!
+    const ctx = el.getContext('2d')!
+    el.width = 840
+    el.height = 320
+    ctx.fillStyle = '#0d9488'
+    ctx.fillRect(0, 0, el.width, el.height)
+    ctx.font = '160px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('🔎', el.width / 2, el.height / 2)
+  }
+
   const send = async () => {
     if (busy) return
     setError('')
     setProgress(0)
     try {
-      const photo = (quality: number) => new Promise<Blob>((resolve, reject) =>
+      if (hunt && !photo) poster()
+      const jpeg = (quality: number) => new Promise<Blob>((resolve, reject) =>
         canvas.current!.toBlob(b => b ? resolve(b) : reject(Error('Could not prepare photo.')), 'image/jpeg', quality))
-      let blob = clip ?? await photo(.76)
-      if (!clip && blob.size > maxBytes - 1024) blob = await photo(.5)
+      let blob = clip ?? await jpeg(.76)
+      if (!clip && blob.size > maxBytes - 1024) blob = await jpeg(.5)
       const event = await sendMedia(engine, new Uint8Array(await blob.arrayBuffer()), {
         mime: blob.type as Format, mode, caption: draw ? wordClue(word) : caption.trim(), replyTo, to: to || undefined,
       }, setProgress)
@@ -189,6 +207,9 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
   }
   return (
     <div className="space-y-3 text-sm">
+      {hunt && <label className="block space-y-2 text-lg font-bold">What should everyone find?
+        <input aria-label="Caption" className="room-input text-base font-normal" value={caption} maxLength={240} onChange={e => setCaption(e.target.value)} /></label>}
+      {hunt && !photo && <p>You can add a photo as a clue.</p>}
       {draw && !word && <>
         <p>Pick a word to draw. Everyone else guesses it.</p>
         {choices.map(w => <Button key={w} variant="secondary" className="w-full" onClick={() => setWord(w)}>{w}</Button>)}
@@ -209,7 +230,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
       {recording && <p role="timer">Recording · {seconds}s</p>}
       {recording && <Button variant="danger" className="w-full" onClick={() => recorder.current?.stop()}>Stop recording</Button>}
       {clip && !recording && <Clip blob={clip} />}
-      <canvas ref={canvas} aria-label="Drawing canvas" className={ready && !clip && !recording ? `mx-auto block ${game ? 'max-h-[58dvh]' : tools ? 'max-h-[40dvh]' : 'max-h-[60dvh]'} max-w-full touch-none rounded-xl border border-slate-300 bg-white` : 'hidden'}
+      <canvas ref={canvas} aria-label="Drawing canvas" className={ready && !clip && !recording && (!hunt || photo) ? `mx-auto block ${game ? 'max-h-[58dvh]' : tools ? 'max-h-[40dvh]' : 'max-h-[60dvh]'} max-w-full touch-none rounded-xl border border-slate-300 bg-white` : 'hidden'}
         onPointerDown={e => { if (game || tools) ink(e, true) }} onPointerMove={e => ink(e, false)}
         onLostPointerCapture={() => { drawing.current = false }} />
       {showing && !game && <div className="flex justify-center gap-2">
@@ -218,7 +239,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
           <input type="file" accept="image/*" disabled={busy} className="sr-only" onChange={e => { void choose(e.target.files?.[0]); e.target.value = '' }} /></label>
         <button className="min-h-11 rounded-full px-4 font-semibold aria-pressed:bg-white/20" aria-pressed={tools} onClick={() => { setTools(!tools); setStamp('') }}>✏️ {tools ? 'Done drawing' : 'Draw'}</button></>}
       </div>}
-      {!clip && showing && (game || tools) && <>
+      {!clip && showing && (!hunt || photo) && (game || tools) && <>
         <div className="flex items-center justify-between gap-1">
           {colors.map(c => <button key={c} aria-label={'Ink ' + c} aria-pressed={color === c && !stamp}
             className="size-7 rounded-full border border-slate-300 aria-pressed:ring-2 aria-pressed:ring-brand-500 aria-pressed:ring-offset-2"
@@ -233,7 +254,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
         {stickers && <EmojiPicker className="h-44" pick={x => { setStamp(x); setStickers(false) }} />}
         <p className="text-xs">{draw ? 'No letters or numbers!' : stamp ? `Tap the picture to place ${stamp}` : 'Draw with your finger, or pick a sticker.'}</p>
       </>}
-      {showing && !draw && <input aria-label="Caption" placeholder={initial === 'hunt' ? 'What should everyone find?' : 'Add a caption'} className="room-input"
+      {showing && !draw && !hunt && <input aria-label="Caption" placeholder="Add a caption" className="room-input"
         value={caption} maxLength={240} onChange={e => setCaption(e.target.value)} />}
       {showing && !game && !entry && <div className="flex items-stretch gap-2">
         {!recipient && <label className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-xl bg-white/10 pl-3 font-semibold">To
@@ -257,7 +278,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
         {mode === 'once' ? 'It can be opened once, then it’s gone. Screenshots are still possible.' : 'It disappears after 24 hours.'}
         {to && ' Others can tell you sent something, but can’t open it.'}</p>}
       {error && <p role="alert" className="text-rose-600">{error}</p>}
-      {(ready || progress !== null) && !recording && <Button className="min-h-14 w-full text-lg" disabled={busy || !ready || (draw && !inked) || (initial === 'hunt' && !caption.trim())} onClick={() => void send()}>
+      {(ready || progress !== null) && !recording && <Button className="min-h-14 w-full text-lg" disabled={busy || !ready || (draw && !inked) || (hunt && !caption.trim())} onClick={() => void send()}>
         {progress !== null ? 'Sending ' + progress + '%' : draw ? 'Send drawing' : game ? 'Start challenge' : mode === 'story' ? 'Add to story' : to ? 'Send to ' + (room.members.find(m => m.pub === to)?.name ?? 'them') : 'Send to everyone'}
       </Button>}
       </div>

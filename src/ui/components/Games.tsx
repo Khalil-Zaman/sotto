@@ -14,7 +14,7 @@ import { CardTable } from './CardTable'
 import { Thread } from './Thread'
 import { challenge, challengeNames, mediaLabel, type Challenge } from '../../messaging/media'
 import { readDrawing, snapOver } from '../../messaging/drawing'
-import { seeGames, wantsYou } from '../alerts'
+import { otherGame, seeGames, stale, wantsYou } from '../alerts'
 import { Button, Panel, Sheet } from './common'
 
 export function Games({ room, engine, rounds, active, select, create, view }: {
@@ -57,10 +57,16 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
   }
   const status = (r: RoomGame) => gameStatus(r, self, name)
   const ordered = [...rounds.values()].reverse().sort((a, b) => Number(wantsYou(room, b, self)) - Number(wantsYou(room, a, self)))
+  const other = round && otherGame(room, round, self)
+  // Someone may already have started the next one. Two would leave both waiting.
+  const again = (invite: string) => other ? select(other.id) : void send(invite)
+  const starter = other && !other.players.includes(self) ? name(other.players[0]!) : undefined
+  const againLabel = starter ? 'Join ' + starter : 'Play again'
   const challenges = room.snaps.filter(s => challenge(s.mode)).reverse()
   const section = (done: boolean) => {
-    const matches = ordered.filter(r => gameOver(r) === done)
-    const creative = challenges.filter(s => snapOver(s, room.notes.get(s.id)) === done)
+    const matches = ordered.filter(r => (gameOver(r) || stale(room, r)) === done)
+    const creative = challenges.filter(s => (snapOver(s, room.notes.get(s.id)) ||
+      Math.max(s.ts, room.notes.get(s.id)?.at(-1)?.ts ?? 0) + 7 * 86400_000 < Date.now()) === done)
     if (!matches.length && !creative.length) return null
     const rows = [
       ...matches.map(r => (
@@ -78,7 +84,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
       )),
     ]
     if (done) return <details className="mb-6">
-      <summary className="min-h-11 cursor-pointer py-2 font-semibold">Finished · {rows.length}</summary>
+      <summary className="min-h-11 cursor-pointer py-2 font-semibold">Earlier games · {rows.length}</summary>
       {rows}
     </details>
     return <section className="mb-6">
@@ -140,13 +146,17 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
   return (
     <Sheet full dark={isCardRound(round) && fullTable(round.kind)} open title={gameName(round)} onClose={close}>
       <div className="text-slate-900 dark:text-slate-100">
+        {starter && !(isCardRound(round) && round.table && fullTable(round.kind)) && <div role="status" className="mb-3 flex items-center gap-3 rounded-xl bg-amber-100 px-3 py-2 text-amber-900">
+          <span className="min-w-0 flex-1 font-semibold">{gameOver(round) ? `${starter} started another game.` : `${starter} already started one.`}</span>
+          <Button onClick={() => select(other!.id)}>Join</Button>
+        </div>}
         {round && isCardRound(round) ? (
           <>
             <CardTable round={round} self={self} name={name} busy={busy} send={send} seed={id => engine.cardSeed(id)}
-              avatar={pub => botFace(pub) ?? room.members.find(m => m.pub === pub)} again={() => void send(cardInvite(round.kind))} />
+              avatar={pub => botFace(pub) ?? room.members.find(m => m.pub === pub)} again={() => again(cardInvite(round.kind))} />
             <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
               <button className="py-3" onClick={() => select('')}>All games</button>
-              {!fullTable(round.kind) && !!round.table?.winners.length && <button disabled={busy} onClick={() => void send(cardInvite(round.kind))}>Play again</button>}
+              {!fullTable(round.kind) && !!round.table?.winners.length && <button disabled={busy} onClick={() => again(cardInvite(round.kind))}>{againLabel}</button>}
             </div>
           </>
         ) : round && 'position' in round ? (
@@ -155,7 +165,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
               busy={busy} send={text => void send(text, round.moves.at(-1) ?? round.id)} />
             <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
               <button className="py-3" onClick={() => select('')}>All games</button>
-              {gameOver(round) && <button disabled={busy} onClick={() => void send(boardInvite(round.kind))}>Play again</button>}
+              {gameOver(round) && <button disabled={busy} onClick={() => again(boardInvite(round.kind))}>{againLabel}</button>}
             </div>
           </>
         ) : round ? (
@@ -176,7 +186,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
             </p>
             <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
               <button className="py-3" onClick={() => select('')}>All games</button>
-              {finished(round) && <button disabled={busy} onClick={() => void send(invitation(round.kind))}>Play again</button>}
+              {finished(round) && <button disabled={busy} onClick={() => again(invitation(round.kind))}>{againLabel}</button>}
             </div>
           </>
         ) : (
@@ -211,7 +221,7 @@ export function Board({ round: r, enabled, play }: { round: Round; enabled: bool
               return <span key={j} className={`grid aspect-square w-full place-items-center font-black text-ink-900
                 ${four ? 'rounded-full text-lg' : 'rounded-xl text-4xl'}
                 ${mark === 'X' ? 'bg-brand-100' : mark ? 'bg-rose-300' : 'bg-black/35 group-enabled:group-hover:bg-white/10'}
-                ${r.winning.includes(j) ? 'ring-2 ring-amber-300 ring-inset' : ''}`}>{mark}</span>
+                ${r.winning.includes(j) ? 'ring-2 ring-amber-300 ring-inset' : j === r.last ? 'ring-2 ring-white ring-inset' : ''}`}>{mark}</span>
             })}
           </button>
         )
