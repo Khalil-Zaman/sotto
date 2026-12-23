@@ -16,7 +16,7 @@ export function SwipeReply({ onReply, className = '', children, ...rest }: {
   useEffect(() => {
     const el = row.current
     if (!el || !on) return
-    let from: { id: number; x: number; y: number } | undefined
+    let from: { id: number; x: number; y: number; at: number } | undefined
     let far = 0
     let swiping = false
     let swiped = false
@@ -33,7 +33,7 @@ export function SwipeReply({ onReply, className = '', children, ...rest }: {
       const t = e.changedTouches[0]!
       if (e.touches.length > 1) return end()
       swiped = false
-      from = { id: t.identifier, x: t.clientX, y: t.clientY }
+      from = { id: t.identifier, x: t.clientX, y: t.clientY, at: Date.now() }
     }
     const move = (e: TouchEvent) => {
       const t = from && [...e.changedTouches].find(t => t.identifier === from!.id)
@@ -41,8 +41,8 @@ export function SwipeReply({ onReply, className = '', children, ...rest }: {
       const [x, y] = [t.clientX - from.x, t.clientY - from.y]
       if (!swiping) {
         if (Math.hypot(x, y) < 8) return
-        // Anything but clearly sideways, to the right, is a scroll.
-        if (x < Math.abs(y) * 1.5) { from = undefined; return }
+        // Anything but clearly sideways, to the right, is a scroll. After a long press the menu is open.
+        if (x < Math.abs(y) * 1.5 || Date.now() - from.at > 400) { from = undefined; return }
         swiping = swiped = true
       }
       e.preventDefault()

@@ -465,6 +465,19 @@ test('swiping a message or photo to the right replies to it', async ({ browser }
   await expect(replying).toHaveCount(0)
   await expect(p.getByRole('dialog')).toHaveCount(0)
 
+  // A long press opens the menu, and sliding afterwards doesn't also reply.
+  const box = (await text.getByRole('button').first().boundingBox())!
+  const [hx, hy] = [box.x + 20, box.y + box.height / 2]
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: hx, y: hy }] })
+  await expect(button(p, 'Copy text')).toBeVisible()
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: hx + 60, y: hy }] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: hx + 120, y: hy }] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await p.waitForTimeout(300)
+  await expect(replying).toHaveCount(0)
+  await p.keyboard.press('Escape')
+  await expect(p.getByRole('dialog')).toHaveCount(0)
+
   await swipe(text, 110, 5, false)
   await p.screenshot({ path: test.info().outputPath('swipe.png') })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })

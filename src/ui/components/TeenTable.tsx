@@ -29,7 +29,12 @@ export function teenPause(t: Table) {
 /** In a shared game the computer's turns arrive all at once. Show them one at a time. */
 function usePlayback(t: Table | undefined) {
   const total = t?.teen!.log.length ?? 0
-  const [shown, setShown] = useState(total)
+  // The computer deals as soon as a hand ends. Opening the table then still starts with that score.
+  const [shown, setShown] = useState(() => {
+    if (!t?.teen!.bots || !total) return total
+    const before = teenAt(t, total - 1)
+    return handDone(before) && before.current >= 3 - before.teen!.bots ? total - 1 : total
+  })
   const at = Math.min(shown, total)
   const table = useMemo(() => !t || at === total ? t : teenAt(t, at), [t, at, total])
   const behind = at < total
@@ -68,6 +73,8 @@ export function TeenTable({ round: r, self, name, busy: sending, send, seed, ava
   const [sheet, setSheet] = useState<'menu' | 'chat'>()
   const [heard, setHeard] = useState(chat?.count ?? 0)
   const news = (chat?.count ?? 0) - heard
+  const count = chat?.count ?? 0
+  useEffect(() => { if (sheet === 'chat') setHeard(count) }, [sheet, count])
   const seat = r.players.indexOf(self)
   const tip = r.moves.at(-1) ?? r.id
   // The next player sits on your right, as around a real table.
@@ -131,17 +138,18 @@ export function TeenTable({ round: r, self, name, busy: sending, send, seed, ava
         {t ? <Middle t={t} seat={seat} who={who} busy={busy} play={play} dealt={dealt} why={why} scored={done && scored} />
           : <Lobby r={r} seat={seat} busy={busy} who={who} join={() => once(joinText(seed(r.id)), r.id)} deal={() => once(dealText(r.moves, seed(r.id)), tip)}
             fill={() => once(startText(r.moves, seed(r.id), 1), tip)} invite={invite} />}
-        <div className="teen-me">
+        <div className="teen-me" inert={done && scored}>
           <button type="button" aria-label="Menu" className="teen-tool" onClick={() => setSheet('menu')}><MenuIcon size={22} /></button>
           <Player {...seatProps(me)} wide />
-          {chat ? <button type="button" aria-label={'Game chat' + (news > 0 ? `, ${news} new` : '')} className="teen-tool" onClick={() => { setSheet('chat'); setHeard(chat.count) }}>
+          {chat ? <button type="button" aria-label={'Game chat' + (news > 0 ? `, ${news} new` : '')} className="teen-tool" onClick={() => setSheet('chat')}>
             <ChatIcon size={22} />{news > 0 && <span aria-hidden className="teen-news">{news}</span>}
           </button> : <span className="size-11" />}
         </div>
         <div className={t ? 'teen-tray' : 'h-4'} data-tray />
         {t && view && root && <Stage view={view} table={root} name={who} ready={setDealt} celebrate={done && scored && t.winners.includes(seat)}
           blocked={() => { const led = trick(t)[0]; if (led !== undefined) setWhy(`${suitNames[led % 4]} was led, and you have some`) }} />}
-        {t && done && scored && <Score t={t} seat={seat} who={who} busy={sending} play={play} next={next} again={again} againLabel={againLabel} solo={solo} />}
+        {t && done && scored && <Score t={t} seat={seat} who={who} busy={sending} play={play} next={next} again={again} againLabel={againLabel} solo={solo}
+          open={setSheet} chat={chat && news} />}
       </div>
       <Sheet open={sheet === 'menu'} onClose={() => setSheet(undefined)} title="Teen Do Paanch">
         <div className="grid gap-4 text-slate-900 dark:text-slate-100" onClick={e => { if ((e.target as Element).closest('[data-done]')) setSheet(undefined) }}>
@@ -154,7 +162,7 @@ export function TeenTable({ round: r, self, name, busy: sending, send, seed, ava
           {menu}
         </div>
       </Sheet>
-      {chat && <Sheet open={sheet === 'chat'} onClose={() => { setSheet(undefined); setHeard(chat.count) }} title="Game chat">
+      {chat && <Sheet open={sheet === 'chat'} onClose={() => setSheet(undefined)} title="Game chat">
         <div className="text-slate-900 dark:text-slate-100">{chat.body}</div>
       </Sheet>}
     </>
@@ -240,7 +248,10 @@ function Middle({ t, seat, who, busy, play, dealt, why, scored }: {
   )
 }
 
-function Score({ t, seat, who, busy, play, next: skip, again, againLabel, solo }: {
+function Score({ t, seat, who, busy, play, next: skip, again, againLabel, solo, open, chat }: {
+  /** The score covers the table's own buttons. `chat` is how many messages are new. */
+  open: (sheet: 'menu' | 'chat') => void
+  chat?: number
   /** The computer has already dealt, so this only moves the screen on. */
   next?: () => void
   t: Table; seat: number; who: (i: number) => string; busy: boolean; play: (text: string) => void; again?: () => void; againLabel?: string; solo?: boolean
@@ -272,6 +283,10 @@ function Score({ t, seat, who, busy, play, next: skip, again, againLabel, solo }
           {over ? again && <Button className="w-full" disabled={busy && !solo} onClick={again}>{againLabel ?? 'Play again'}</Button>
             : solo || skip || t.current === seat ? <Button className="w-full" disabled={busy && !solo} onClick={next}>Deal next hand</Button>
               : <p className="text-center text-sm">Waiting for {who(t.current)} to deal</p>}
+        </div>
+        <div className="-mb-2 flex justify-center gap-4 pt-1 text-sm font-semibold text-brand-700">
+          <button type="button" className="min-h-11 px-3" onClick={() => open('menu')}>Menu</button>
+          {chat !== undefined && <button type="button" className="min-h-11 px-3" onClick={() => open('chat')}>Game chat{chat > 0 && ` · ${chat} new`}</button>}
         </div>
       </div>
     </div>

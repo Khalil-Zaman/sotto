@@ -67,7 +67,8 @@ export function sizes(w: number, h: number) {
 /** A small tilt that is always the same for a card, so nothing twitches. */
 const tilt = (c: number) => (((c * 37) % 11) - 5) * 0.9
 
-export function poses(v: View, f: Frame, dealt: boolean, swept: boolean): Pose[] {
+/** `mix` gives each card a place in the pack that says nothing about which card it is. */
+export function poses(v: View, f: Frame, dealt: boolean, swept: boolean, mix: number[]): Pose[] {
   const { rows, card, hand: handHeight } = sizes(f.w, f.h)
   const tall = card * RATIO
   const cx = f.arena.x + f.arena.w / 2, cy = f.arena.y + f.arena.h / 2
@@ -76,7 +77,7 @@ export function poses(v: View, f: Frame, dealt: boolean, swept: boolean): Pose[]
   const add = (p: Omit<Pose, 'best'> & { best?: boolean }) => out.push({ best: false, ...p })
   const everything = [...v.stock, ...v.hands.flat(), ...v.played]
   if (!dealt) {
-    everything.sort((a, b) => ((a * 7) % 31) - ((b * 7) % 31))
+    everything.sort((a, b) => mix[a]! - mix[b]!)
     everything.forEach((c, i) => add({ card: c, zone: 'deck', x: cx - i * 0.25, y: cy - i * 0.45, turn: 0, scale: 0.86, z: i, up: false, order: i, seat: -1 }))
     return out
   }

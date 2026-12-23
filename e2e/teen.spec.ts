@@ -116,6 +116,17 @@ test('two people can have the computer as the third player', async ({ browser })
   await button(alice, 'Add a computer player').click()
   await button(bob, /^Hearts$/).click({ timeout: 20_000 }) // Bob picks trumps in the first hand
   const held = (p: Person) => hand(p).locator('[data-zone=hand]')
+  // Where a card sits on the page says nothing about which card it is.
+  await expect(held(alice)).toHaveCount(10)
+  const order = await hand(alice).locator('.st-card').evaluateAll(all => all.flatMap(el => el.getAttribute('aria-label') ?? []))
+  const value = (c: string) => {
+    const [rank, suit] = c.toLowerCase().split(' of ')
+    const at = [['7', '8', '9', '10', 'jack', 'queen', 'king', 'ace'].indexOf(rank!), ['clubs', 'diamonds', 'hearts', 'spades'].indexOf(suit!)]
+    expect(Math.min(...at)).toBeGreaterThanOrEqual(0)
+    return at[0]! * 4 + at[1]!
+  }
+  expect(order).toHaveLength(10)
+  expect(order.map(value)).not.toEqual(order.map(value).sort((x, y) => x - y))
   let shown = false
   for (let i = 0; i < 20; i++) {
     let at = -1
@@ -134,5 +145,14 @@ test('two people can have the computer as the third player', async ({ browser })
   expect(shown).toBe(true)
   for (const p of people) await expect(p.page.getByRole('status').filter({ hasText: 'Hand 1 done' })).toBeVisible({ timeout: 15_000 })
   await alice.page.screenshot({ path: test.info().outputPath('score.png') })
+  // Bob deals next. If he never comes back, Alice can still write to him or end the game.
+  const card = alice.page.locator('.teen-score')
+  await card.getByRole('button', { name: 'Game chat' }).click()
+  await expect(alice.page.getByLabel('Game message')).toBeVisible()
+  await alice.page.keyboard.press('Escape')
+  await card.getByRole('button', { name: 'Menu' }).click()
+  await button(alice, 'End game').click()
+  await button(alice, 'End it').click()
+  for (const p of people) await expect(p.page.getByRole('status').filter({ hasText: /ended/i }).first()).toBeVisible()
   await Promise.all(people.map(p => p.context.close()))
 })

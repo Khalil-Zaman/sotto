@@ -8,6 +8,16 @@ export const GATHER = 900
 const STEP = 60
 const SWEEP = 1150
 
+/** A random order for the cards. */
+function mixed() {
+  const list = Array.from({ length: 32 }, (_, i) => i)
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[list[i], list[j]] = [list[j]!, list[i]!]
+  }
+  return list
+}
+
 /**
  * All thirty cards, always there. Each has one place for the state of the game, and
  * flies there when that changes: dealing, playing, swapping and collecting are all the same thing.
@@ -74,19 +84,21 @@ export function Stage({ view: v, table, name, blocked, celebrate, ready }: {
     return () => clearTimeout(timer)
   }, [full, gone, last])
 
+  // The order on the page would otherwise give away face-down cards, so every deal gets a new one.
+  const mix = useMemo(mixed, [v.deal]) // eslint-disable-line react-hooks/exhaustive-deps
   // Cards leave the pack one after another.
   const zones = useRef(new Map<number, Zone>())
   const delays = useRef(new Map<number, number>())
   const list = useMemo(() => {
     if (!frame) return []
-    const all = poses(v, frame, dealt, gone)
+    const all = poses(v, frame, dealt, gone, mix)
     const leaving = all.filter(p => zones.current.get(p.card) === 'deck' && (p.zone === 'hand' || p.zone === 'rival')).sort((a, b) => a.order - b.order)
     for (const p of all) if (zones.current.get(p.card) !== p.zone) delays.current.set(p.card, p.zone === 'pile' ? p.order * 40 : p.zone === 'deck' ? p.order * 6 : 0)
     leaving.forEach((p, i) => delays.current.set(p.card, i * STEP))
     if (leaving.length) sound('deal', leaving.length)
     for (const p of all) zones.current.set(p.card, p.zone)
-    return all.sort((a, b) => a.card - b.card)
-  }, [v, frame, dealt, gone])
+    return all.sort((a, b) => mix[a.card]! - mix[b.card]!)
+  }, [v, frame, dealt, gone, mix])
 
   useEffect(() => { fx.current = canvas.current ? sparkler(canvas.current) : undefined; return () => fx.current?.stop() }, [])
   const count = useRef(v.played.length)
@@ -148,7 +160,7 @@ export function Stage({ view: v, table, name, blocked, celebrate, ready }: {
         {list.map(p => {
           const ours = p.zone === 'hand', laid = p.zone === 'trick', can = ours && v.can.has(p.card)
           return (
-            <button key={p.card} type="button" data-zone={p.zone} role={laid ? 'img' : undefined} aria-hidden={ours || laid ? undefined : true} tabIndex={ours ? 0 : -1}
+            <button key={mix[p.card]} type="button" data-zone={p.zone} role={laid ? 'img' : undefined} aria-hidden={ours || laid ? undefined : true} tabIndex={ours ? 0 : -1}
               aria-label={ours ? cardName(p.card) : laid ? `${name(p.seat)}: ${cardName(p.card)}${p.best ? ', won the trick' : ''}` : undefined} aria-disabled={ours ? !can : undefined}
               className={`st-card ${can ? 'st-can' : ours && v.choosing ? 'st-dim' : ''} ${ours && v.fresh(p.card) ? 'st-fresh' : ''} ${p.best ? 'st-best' : ''} ${p.up ? '' : 'st-down'}`}
               style={{ transform: place(p), zIndex: p.z, '--d': (delays.current.get(p.card) ?? 0) + 'ms', '--side': p.order % 2 ? 1 : -1 } as CSSProperties}
