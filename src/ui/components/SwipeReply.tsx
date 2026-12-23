@@ -27,7 +27,7 @@ export function SwipeReply({ onReply, className = '', children, ...rest }: {
       body.style.transform = x ? `translateX(${x}px)` : ''
       const shown = Math.min(1, x / enough)
       icon.current!.style.opacity = String(shown)
-      icon.current!.style.transform = `translateY(-50%) scale(${.5 + shown / 2})`
+      icon.current!.style.transform = `scale(${.5 + shown / 2})`
     }
     const start = (e: TouchEvent) => {
       const t = e.changedTouches[0]!
