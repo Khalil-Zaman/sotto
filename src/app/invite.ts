@@ -1,5 +1,7 @@
 /**
- * Invite links: https://<host>/<path>#join=<secret>[&n=<inviter>][&t=<title>]
+ * Invite links: https://<host>/<path>#join=<secret>[&n=<inviter>][&t=<title>][&c=<creator>][&r=<chat id>&l=<clock>]
+ *
+ * r and l are there once the chat's key has changed, when the id no longer follows from it.
  *
  * Everything after '#' stays in the browser: it is never sent to the static
  * host, to relays or to analytics (there is none). The app reads it once and
@@ -7,12 +9,17 @@
  * browser history.
  */
 import { isRoomSecret } from '../crypto/room'
-import { LIMITS } from '../protocol/schema'
+import { isPublicKey } from '../crypto/identity'
+import { isRoomId, LIMITS } from '../protocol/schema'
 
 export interface Invite {
   secret: string
   inviterName?: string
   title?: string
+  creator?: string
+  roomId?: string
+  /** the chat's clock when the invite was made */
+  lamport?: number
 }
 
 export function buildInviteLink(base: string, invite: Invite): string {
@@ -20,6 +27,11 @@ export function buildInviteLink(base: string, invite: Invite): string {
   params.set('join', invite.secret)
   if (invite.inviterName) params.set('n', invite.inviterName.slice(0, LIMITS.displayNameChars))
   if (invite.title) params.set('t', invite.title.slice(0, LIMITS.roomTitleChars))
+  if (invite.creator) params.set('c', invite.creator)
+  if (invite.roomId) {
+    params.set('r', invite.roomId)
+    params.set('l', String(invite.lamport ?? 0))
+  }
   return `${base}#${params.toString()}`
 }
 
@@ -38,6 +50,15 @@ export function parseInviteHash(hash: string): Invite | null {
   const t = clean(params.get('t'), LIMITS.roomTitleChars)
   if (n) invite.inviterName = n
   if (t) invite.title = t
+  const c = params.get('c')
+  const r = params.get('r')
+  const l = Number(params.get('l'))
+  if (isPublicKey(c)) invite.creator = c
+  if (r !== null) {
+    if (!isRoomId(r) || !Number.isSafeInteger(l) || l < 0) return null
+    invite.roomId = r
+    invite.lamport = l
+  }
   return invite
 }
 

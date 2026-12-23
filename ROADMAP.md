@@ -41,7 +41,8 @@ Settled rules:
 
 ## 3. Stronger rooms
 
-11. **Room key changes:** remove members, revoke devices fully and cancel old invite links.
+11. **Room key changes:** removing members and cancelling old invite links is built (see Admins in
+    ARCHITECTURE.md). Still to do: use it to revoke devices fully.
 12. **Encrypted backup** of identity and room secrets on Nostr relays.
 13. **Passkeys**, only on a permanent address (see below).
 14. **Independent security review** before inviting people beyond friends.

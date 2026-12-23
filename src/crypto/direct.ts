@@ -40,7 +40,7 @@ export function newInboxKey(now: number): InboxKey {
   return { pub: toB64u(x25519.getPublicKey(secret)), secret: toB64u(secret), created: now }
 }
 
-async function derive(input: Uint8Array, room: string, label: string, extra: Uint8Array = new Uint8Array()) {
+export async function derive(input: Uint8Array, room: string, label: string, extra: Uint8Array = new Uint8Array()) {
   const material = await crypto.subtle.importKey('raw', bufferSource(input), 'HKDF', false, ['deriveBits'])
   return new Uint8Array(await crypto.subtle.deriveBits({
     name: 'HKDF', hash: 'SHA-256', salt: bufferSource(fromB64u(room)),
@@ -50,14 +50,14 @@ async function derive(input: Uint8Array, room: string, label: string, extra: Uin
 
 const aes = (raw: Uint8Array) => crypto.subtle.importKey('raw', bufferSource(raw), 'AES-GCM', false, ['encrypt', 'decrypt'])
 
-async function seal(raw: Uint8Array, plain: Uint8Array, aad: Uint8Array = new Uint8Array()) {
+export async function seal(raw: Uint8Array, plain: Uint8Array, aad: Uint8Array = new Uint8Array()) {
   const iv = randomBytes(12)
   const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: bufferSource(iv), additionalData: bufferSource(aad) },
     await aes(raw), bufferSource(plain))
   return concatBytes(iv, new Uint8Array(cipher))
 }
 
-async function open(raw: Uint8Array, sealed: Uint8Array, aad: Uint8Array = new Uint8Array()) {
+export async function open(raw: Uint8Array, sealed: Uint8Array, aad: Uint8Array = new Uint8Array()) {
   return new Uint8Array(await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: bufferSource(sealed.subarray(0, 12)), additionalData: bufferSource(aad) },
     await aes(raw), bufferSource(sealed.subarray(12))))

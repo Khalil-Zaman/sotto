@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { RoomEngine } from '../../messaging/engine'
-import type { RoomView } from '../../messaging/view'
+import { personIn, type RoomView } from '../../messaging/view'
 import { boardNames, type BoardKind } from '../../protocol/boards'
 import { navigate } from '../router'
 import { botFace, fullTable, GameTile } from './GameTile'
@@ -38,7 +38,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
   const [inviting, setInviting] = useState(false)
   const [error, setError] = useState(false)
   const self = room.members.find(m => m.isSelf)!.pub
-  const name = (pub: string) => pub === self ? 'You' : botName(pub) ?? room.members.find(m => m.pub === pub)?.name ?? 'Someone'
+  const name = (pub: string) => pub === self ? 'You' : botName(pub) ?? personIn(room, pub)?.name ?? 'Someone'
   const round = rounds.get(active ?? '')
   const send = async (text: string, parent?: string) => {
     if (busy) return false
@@ -176,7 +176,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
         </div> : round && isCardRound(round) ? (
           <>
             <CardTable round={round} self={self} name={name} busy={busy} send={send} seed={id => engine.cardSeed(id)}
-              avatar={pub => botFace(pub) ?? room.members.find(m => m.pub === pub)} again={() => again(cardInvite(round.kind))} againLabel={againLabel}
+              avatar={pub => botFace(pub) ?? personIn(room, pub)} again={() => again(cardInvite(round.kind))} againLabel={againLabel}
               invite={() => setInviting(true)} chat={{ count: room.notes.get(round.id)?.filter(n => n.from !== self).length ?? 0, body: thread }}
               menu={<>
                 {starter && <Button data-done onClick={() => select(other!.id)}>Join {starter}’s new game</Button>}

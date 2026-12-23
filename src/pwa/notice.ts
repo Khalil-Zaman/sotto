@@ -1,7 +1,9 @@
 import { mediaLabel, type Snap } from '../messaging/media'
-import type { BodyByType, InnerEvent } from '../protocol/schema'
+import { addressee, type BodyByType, type InnerEvent } from '../protocol/schema'
 
-export const notifies = (type: string) => type === 'chat' || type === 'snap' || type === 'thread'
+/** Whether this is worth telling someone about, going by its kind alone. */
+export const notifies = (inner: InnerEvent) => ['chat', 'snap', 'thread'].includes(inner.type) ||
+  (inner.type === 'admin' && !!addressee(inner))
 
 /** Seat lists and card moves mean nothing in a notification, and could give a hand away. */
 function describeMove(text: string) {
@@ -13,6 +15,7 @@ function describeMove(text: string) {
 }
 
 export function describe(inner: InnerEvent) {
+  if (inner.type === 'admin') return 'Wants to add you to another chat'
   if (inner.type === 'snap') return mediaLabel(inner.body as Snap)
   if (inner.type === 'thread' && (inner.body as BodyByType['thread']).award) return 'Picked a winner'
   const { text } = inner.body as BodyByType['chat']

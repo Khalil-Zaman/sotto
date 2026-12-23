@@ -53,6 +53,7 @@ export function seeGames(room: RoomView) {
 
 /** What is waiting for this person in a chat, for the red dots. */
 export function alerts(room: RoomView) {
+  if (room.out) return { turns: 0, games: 0, snaps: 0, all: room.unread }
   const self = room.members.find(m => m.isSelf)!.pub
   // A game left alone for a week stops asking.
   const turns = [...room.rounds.values()].filter(r => myTurn(r, self) &&

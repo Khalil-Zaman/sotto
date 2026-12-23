@@ -4,7 +4,7 @@ import { challenge, decodeMedia, limited, mediaLabel, type Snap } from '../../me
 import { readDrawing, type Drawing } from '../../messaging/drawing'
 import type { Mode } from '../../protocol/schema'
 import type { RoomEngine } from '../../messaging/engine'
-import type { RoomView } from '../../messaging/view'
+import { personIn, type RoomView } from '../../messaging/view'
 import { Avatar, Button, Panel, Sheet } from './common'
 import { Thread } from './Thread'
 import { Clip, dailyPrompt, modeName, Studio } from './Studio'
@@ -25,7 +25,7 @@ export function Snaps({ room, engine, page, select }: {
     return () => clearInterval(timer)
   }, [])
   const self = room.members.find(m => m.isSelf)!.pub
-  const name = (pub: string) => pub === self ? 'You' : room.members.find(m => m.pub === pub)?.name ?? 'Someone'
+  const name = (pub: string) => pub === self ? 'You' : personIn(room, pub)?.name ?? 'Someone'
   const live = room.snaps.filter(s => !s.exp || now < s.exp)
   const current = 'id' in page ? live.find(s => s.id === page.id) : undefined
   const stories = live.filter(s => s.mode === 'story')
@@ -60,7 +60,7 @@ export function Snaps({ room, engine, page, select }: {
             <span aria-hidden className="grid size-[52px] place-items-center rounded-full border-2 border-dashed border-brand-600 text-2xl text-brand-700 dark:text-brand-100">＋</span>Add
           </button>
           {stories.map((s, i) => {
-            const m = room.members.find(x => x.pub === s.from)
+            const m = personIn(room, s.from)
             return <button key={s.id} className="flex w-16 shrink-0 flex-col items-center gap-2 py-1 text-xs"
               aria-label={'Story ' + (i + 1) + ' by ' + name(s.from)} onClick={() => select({ id: s.id })}>
               <span className={`rounded-full p-0.5 ring-2 ${s.from === self || s.opened.includes(self) ? 'ring-slate-400' : 'ring-red-600'}`}>

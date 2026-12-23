@@ -3,9 +3,10 @@
  * reactions, profiles and titles are all derived here at read time, events can
  * arrive in any order and the result is the same.
  */
+import { accessOf, byOrder, creatorOf, type AdminNote } from './admin'
 import { mediaView, mediaLabel } from './media'
 import { roomGames } from './games'
-import type { BodyByType } from '../protocol/schema'
+import type { AdminBody, BodyByType } from '../protocol/schema'
 import type { RoomRecord, StoredEvent } from '../storage/types'
 
 export type DeliveryState = 'pending' | 'queued' | 'sent' | 'delivered' | 'read'
@@ -21,6 +22,7 @@ export interface MemberView {
   inactive: boolean
   /** another member uses the same display name: show the safety code */
   nameClash: boolean
+  admin: boolean
 }
 
 export interface ReactionView {
@@ -54,6 +56,19 @@ export interface RoomView extends ReturnType<typeof mediaView>, ReturnType<typeo
   /** title came from a 'room' event rather than being inferred */
   hasExplicitTitle: boolean
   members: MemberView[]
+  /** Not in the chat any more. Their messages stay, so their names do too. */
+  former: MemberView[]
+  creator?: string
+  /** Only admins can let people in. */
+  locked: boolean
+  /** Whether we run this chat. */
+  admin: boolean
+  /** We were removed. */
+  out: boolean
+  invited: { pub: string; name: string }[]
+  adminNotes: AdminNote[]
+  /** Other chats someone here wants to add us to. */
+  asks: { id: string; from: string; box: string }[]
   /** Includes authors whose profiles were pruned or have not arrived yet. */
   knownSigners: Set<string>
   messages: MessageView[]
@@ -64,9 +79,6 @@ export interface RoomView extends ReturnType<typeof mediaView>, ReturnType<typeo
 
 const FALLBACK_PROFILE = { name: 'Someone', emoji: '🙂', color: '#64748b' }
 
-const byOrder = (a: StoredEvent, b: StoredEvent) =>
-  a.lamport - b.lamport || a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-
 export function buildRoomView(
   room: RoomRecord,
   events: StoredEvent[],
@@ -74,7 +86,9 @@ export function buildRoomView(
   onlinePubs: ReadonlySet<string> = new Set(),
   previous?: RoomView
 ): RoomView {
-  const live = events.filter((e) => !e.gone && e.inner).sort(byOrder)
+  const all = events.filter((e) => !e.gone && e.inner).sort(byOrder)
+  const access = accessOf(room, all, selfPub, creatorOf(room, events, selfPub))
+  const live = all.filter(e => !access.hidden.has(e.id))
 
   // latest profile per sender, latest room title
   const profiles = new Map<string, BodyByType['profile']>()
@@ -118,8 +132,8 @@ export function buildRoomView(
     }
   }
 
-  // members: anyone who has published a profile, plus ourselves
-  const memberPubs = new Set<string>([selfPub, ...profiles.keys()])
+  // members: anyone who has published a profile and wasn't removed, plus ourselves
+  const memberPubs = new Set<string>([selfPub, ...access.members])
   const nameCount = new Map<string, number>()
   for (const pub of memberPubs) {
     const n = (profiles.get(pub)?.name ?? FALLBACK_PROFILE.name).trim().toLowerCase()
@@ -131,7 +145,7 @@ export function buildRoomView(
     const since = room.inactive?.[pub]
     return since !== undefined && !onlinePubs.has(pub) && (lastTs.get(pub) ?? 0) <= since
   }
-  const members: MemberView[] = [...memberPubs].map((pub) => {
+  const person = (pub: string): MemberView => {
     const p = profiles.get(pub) ?? FALLBACK_PROFILE
     return {
       pub,
@@ -141,9 +155,12 @@ export function buildRoomView(
       isSelf: pub === selfPub,
       online: pub !== selfPub && onlinePubs.has(pub),
       inactive: pub !== selfPub && inactive(pub),
-      nameClash: (nameCount.get(p.name.trim().toLowerCase()) ?? 0) > 1,
+      nameClash: memberPubs.has(pub) && (nameCount.get(p.name.trim().toLowerCase()) ?? 0) > 1,
+      admin: access.admins.has(pub),
     }
-  })
+  }
+  const members = [...memberPubs].map(person)
+  const former = [...profiles.keys()].filter(pub => !memberPubs.has(pub)).map(person)
   members.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name))
   const others = members.filter((m) => !m.isSelf && !m.inactive).map((m) => m.pub)
 
@@ -237,8 +254,15 @@ export function buildRoomView(
     room.inviteTitle ||
     (otherNames.length ? otherNames.join(', ') : room.inviterName ? `Chat with ${room.inviterName}` : 'New chat')
 
-  const view: RoomView = { id: room.id, title, hasExplicitTitle: Boolean(explicit), members,
-    knownSigners: new Set(events.map(e => e.from)), messages: timeline, gameLog, unread, ...games, ...media }
+  const view: RoomView = { id: room.id, title, hasExplicitTitle: Boolean(explicit), members, former,
+    locked: access.locked, admin: access.admins.has(selfPub), out: room.out !== undefined, adminNotes: access.notes,
+    invited: [...access.invited].map(([pub, name]) => ({ pub, name })),
+    asks: live.flatMap(e => {
+      const body = e.type === 'admin' ? e.inner!.body as AdminBody : undefined
+      return body?.op === 'invite' && body.who === selfPub ? [{ id: e.id, from: e.from, box: body.box }] : []
+    }),
+    knownSigners: new Set(events.map(e => e.from).filter(pub => !access.removed.has(pub))), messages: timeline, gameLog, unread, ...games, ...media }
+  if (access.creator) view.creator = access.creator
   const last = timeline.at(-1)
   if (last) view.last = last
   const snap = media.snaps.at(-1)
@@ -265,3 +289,7 @@ export function deliveryState(
   if (e.acked || deliveredTo.length > 0) return 'sent'
   return (e.queuedUntil ?? 0) > Date.now() ? 'queued' : 'pending'
 }
+
+/** Someone in the chat, or who used to be. */
+export const personIn = (room: Pick<RoomView, 'members' | 'former'>, pub: string) =>
+  room.members.find(m => m.pub === pub) ?? room.former.find(m => m.pub === pub)

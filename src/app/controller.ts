@@ -17,13 +17,14 @@ import { addManifest } from '../pwa/install'
 import { isInstalled, isIOS } from '../pwa/platform'
 import { clearNotices, describe, notifies, showNotice } from '../pwa/notice'
 import { generateIdentity, identityFromSecret } from '../crypto/identity'
+import { openBox } from '../crypto/box'
 import { newRoomSecret, roomIdFromSecret } from '../crypto/room'
 import { RoomEngine, type EngineStatus } from '../messaging/engine'
-import { buildRoomView, type RoomView } from '../messaging/view'
+import { buildRoomView, personIn, type RoomView } from '../messaging/view'
 import type { TransportFactory } from '../network/transport'
 import { IdbStore } from '../storage/idb'
 import { MemoryStore } from '../storage/memory'
-import type { Handover, SnapBody } from '../protocol/schema'
+import { addressee, isChatInvite, LIMITS, type ChatInvite, type Handover } from '../protocol/schema'
 import type { Profile, RoomRecord, SelfRecord, Settings, Store, StoredEvent } from '../storage/types'
 import type { Invite } from './invite'
 import { needsName, randomProfile } from './names'
@@ -60,7 +61,12 @@ export interface Snapshot {
   rooms: RoomView[]
   status: Record<string, EngineStatus>
   storage: StorageInfo
+  /** Chats someone we already know wants to add us to. */
+  asks: ChatAsk[]
 }
+
+export interface ChatAsk { id: string; from: string; title?: string; invite: Invite }
+export interface Contact { pub: string; name: string; emoji: string; color: string; via: string }
 
 type Listener = () => void
 
@@ -68,6 +74,10 @@ type Listener = () => void
 const newClaim = (seen = 0) => ({ id: toB64u(randomBytes(16)), ts: Math.max(Date.now(), seen + 1) })
 /** Only iPhones, and anyone who has already moved, can have a second copy. */
 const mayHaveMoved = (self: SelfRecord) => !!self.claim || isIOS()
+
+const answeredKey = 'sotto.answered'
+/** Changes whenever a chat's addresses do. */
+const keysOf = (engine: RoomEngine) => engine.getRoom().secret + (engine.getRoom().keys?.length ?? 0)
 
 const LOCK_NAME = 'sotto-active-tab'
 
@@ -85,6 +95,7 @@ export class AppController {
     phase: 'loading',
     rooms: [],
     status: {},
+    asks: [],
     storage: { durable: false, persisted: null },
   }
 
@@ -107,7 +118,10 @@ export class AppController {
     })
     const status: Record<string, EngineStatus> = {}
     for (const [id, e] of this.engines) status[id] = e.status()
-    this.snap = { ...this.snap, ...patch, rooms, status, self: this.self }
+    this.snap = { ...this.snap, ...patch, rooms, status, self: this.self, asks: [...this.asks.values()].filter(a => {
+      const engine = this.engines.get(a.invite.roomId!)
+      return !engine || engine.out
+    }) }
     this.listeners.forEach((l) => l())
     this.offerHandover()
   }
@@ -232,11 +246,13 @@ export class AppController {
         profile: { name: profile.name, emoji: profile.emoji, color: profile.color }, rooms: [] }
       if (settings.offlineDelivery !== undefined) h.offline = settings.offlineDelivery
       for (const [id, engine] of this.engines) {
+        if (engine.out) continue
         const room = engine.getRoom()
         const view = this.views.get(id)
         const title = view?.hasExplicitTitle ? view.title : room.inviteTitle
         h.rooms.push({ s: room.secret, q: room.seq, l: room.lamport, ...(title ? { t: title } : {}),
-          ...(room.mailboxChoice === undefined ? {} : { o: room.mailboxChoice }) })
+          ...(room.mailboxChoice === undefined ? {} : { o: room.mailboxChoice }),
+          ...(room.keys || room.start ? { i: id } : {}), ...(room.creator ? { c: room.creator } : {}) })
       }
       this.offered = { rooms: this.roomSet(), at: h.at }
       void addManifest(handoverHash(h)).catch(() => (this.offered = undefined))
@@ -262,7 +278,7 @@ export class AppController {
     this.publish({})
     if (profile.name === name && profile.emoji === emoji && profile.color === color) return
     // Chats that finished before this one have the older name.
-    for (const e of this.engines.values()) if (!e.recovering) void e.publishProfile().catch(() => undefined)
+    for (const e of this.engines.values()) if (!e.recovering && !e.out) void e.publishProfile().catch(() => undefined)
   }
 
   /** First launch from the Home Screen: continue as the person who added it. */
@@ -275,8 +291,11 @@ export class AppController {
     const self: SelfRecord = { identity, personKey: identity.publicKey, profile: h.profile, settings, createdAt: Date.now(), claim: newClaim(), profileAt: h.at, handedOver: true }
     const rooms: RoomRecord[] = []
     for (const r of h.rooms) {
-      const room: RoomRecord = { id: await roomIdFromSecret(r.s), secret: r.s, createdAt: h.at, lastActivity: h.at,
+      const topic = await roomIdFromSecret(r.s)
+      const room: RoomRecord = { id: r.i ?? topic, secret: r.s, createdAt: h.at, lastActivity: h.at,
         seq: r.q, lamport: r.l, lastReadAt: h.at, recovering: 'syncing', handoverAt: h.at }
+      if (r.i && r.i !== topic) Object.assign(room, { start: topic, back: r.l })
+      if (r.c) room.creator = r.c
       if (r.t) room.inviteTitle = r.t
       if (r.o !== undefined) room.mailboxChoice = r.o
       if (provider && (r.o ?? h.offline ?? true)) room.mailbox = { provider, after: r.q }
@@ -342,7 +361,7 @@ export class AppController {
 
   resumeAll = () => {
     for (const e of this.engines.values()) e.resume()
-    for (const box of this.mailboxes.values()) box.resume()
+    for (const box of [...this.mailboxes.values(), ...[...this.oldBoxes.values()].flat()]) box.resume()
     void this.checkPush().catch(() => undefined)
   }
 
@@ -391,6 +410,9 @@ export class AppController {
         this.waitingMailbox.add(id)
         return
       }
+      if (engine.out) return this.closeMailbox(id)
+      // A changed key means a new address, and one more old one to watch.
+      if (this.mailboxes.has(id) && this.mailKeys.get(id) !== keysOf(engine)) this.closeMailbox(id, true)
       const current = this.mailboxes.get(id)
       const { mailbox, mailboxChoice } = engine.getRoom()
       if (!this.offlineDelivery(id)) {
@@ -407,9 +429,13 @@ export class AppController {
         if (pushOrigin) {
           const { Pusher } = await import('./pusher')
           if (this.engines.get(id) !== engine) return
-          pusher = new Pusher(engine, pushOrigin, location.origin, () => this.pushInfo(id))
+          pusher = this.pushers.get(id) ?? new Pusher(engine, pushOrigin, location.origin, () => this.pushInfo(id))
           this.pushers.set(id, pusher)
         }
+        this.mailKeys.set(id, keysOf(engine))
+        const { keys = [], changed = 0 } = engine.getRoom()
+        if (changed + 90 * 86400_000 > Date.now()) this.oldBoxes.set(id, keys.slice(-3).map(old =>
+          new Mailbox(engine, localDevice(this.self).device, () => undefined, {}, old)))
         this.mailboxes.set(id, new Mailbox(engine, localDevice(this.self).device, () => this.publish(), {
           self: () => this.self, push: () => pushOrigin ? this.self.push : undefined, queued: (e) => pusher?.queued(e),
           checked: () => this.gates.get(id)?.open(), moved: (ts) => void this.stepAside(ts),
@@ -420,9 +446,16 @@ export class AppController {
     return work
   }
 
-  private closeMailbox(id: string) {
+  private oldBoxes = new Map<string, Mailbox[]>()
+  /** Which keys a chat's mailboxes were opened for. */
+  private mailKeys = new Map<string, string>()
+
+  private closeMailbox(id: string, keepPusher = false) {
     this.mailboxes.get(id)?.stop()
     this.mailboxes.delete(id)
+    this.oldBoxes.get(id)?.forEach(box => box.stop())
+    this.oldBoxes.delete(id)
+    if (keepPusher) return
     this.pushers.get(id)?.stop()
     this.pushers.delete(id)
   }
@@ -435,7 +468,7 @@ export class AppController {
     const group = (view?.members.length ?? 0) > 2 && view?.hasExplicitTitle
     return { name: this.self.profile.name, title: group ? view!.title : undefined,
       calls: (pub: string, event: string) => callsFor(this.views.get(id), event, pub),
-      skip: (pub: string) => !!view?.members.find((m) => m.pub === pub)?.inactive }
+      skip: (pub: string) => !!view?.members.find((m) => m.pub === pub)?.inactive || !!view?.former.some(m => m.pub === pub) }
   }
 
   /**
@@ -544,12 +577,12 @@ export class AppController {
   /** The app is open but hidden, so the sender's device saw us receive this and won't notify us. */
   private async noticeLive(id: string, e: StoredEvent) {
     if (document.visibilityState === 'visible' || this.notifications() !== 'on' || !e.inner ||
-        !notifies(e.type)) return
-    if (e.type === 'snap' && ![undefined, this.self.identity.publicKey].includes((e.inner.body as SnapBody).to)) return
+        !notifies(e.inner) || this.engines.get(id)?.isBarred(e.from)) return
+    if (![undefined, this.self.identity.publicKey].includes(addressee(e.inner))) return
     await this.refreshView(id)
     if (!callsFor(this.views.get(id), e.id, this.self.identity.publicKey)) return
     const view = this.views.get(id)
-    const name = view?.members.find((m) => m.pub === e.from)?.name ?? 'Someone'
+    const name = (view && personIn(view, e.from))?.name ?? 'Someone'
     await showNotice(await navigator.serviceWorker.ready, id, name,
       (view?.members.length ?? 0) > 2 && view?.hasExplicitTitle ? view.title : undefined, describe(e.inner), e.id)
   }
@@ -588,11 +621,85 @@ export class AppController {
       this.waitingMailbox.delete(roomId)
       void this.applyMailbox(roomId)
     }
+    if (this.mailboxes.has(roomId) && (engine.out || this.mailKeys.get(roomId) !== keysOf(engine))) void this.applyMailbox(roomId)
     const online = new Set(engine.status().online.map((p) => p.pub))
     const view = buildRoomView(engine.getRoom(), await engine.events(), engine.localDevice.person, online, this.views.get(roomId))
     if (!this.engines.has(roomId)) return
     this.views.set(roomId, view)
+    await this.readAsks(view)
     this.publish()
+  }
+
+  // --------------------------------------------------------- who is in it
+
+  private asks = new Map<string, ChatAsk>()
+  private answered: string[] = JSON.parse(localStorage.getItem(answeredKey) ?? '[]') as string[]
+
+  private async readAsks(view: RoomView) {
+    for (const { id, from, box } of view.asks) {
+      if (this.asks.has(id) || this.answered.includes(id)) continue
+      this.answered.push(id) // decided below, and unreadable ones only need trying once
+      const text = await openBox(view.id, 'invite', this.self.identity, box)
+      let raw: unknown
+      try { raw = JSON.parse(text ?? '') } catch { continue }
+      if (!isChatInvite(raw)) continue
+      const invite: Invite = { secret: raw.s, roomId: raw.r, lamport: raw.l }
+      if (raw.c) invite.creator = raw.c
+      if (raw.t) invite.title = raw.t
+      const name = view.members.find(m => m.pub === from)?.name
+      if (name) invite.inviterName = name
+      // Only the newest for each chat.
+      for (const [old, ask] of this.asks) if (ask.invite.roomId === raw.r) this.asks.delete(old)
+      this.asks.set(id, { id, from: name ?? 'Someone', title: raw.t, invite })
+    }
+  }
+
+  /** Join the chat, or not. Asked once either way. */
+  async answer(id: string, yes: boolean) {
+    const ask = this.asks.get(id)
+    if (!ask) return
+    const saved = JSON.parse(localStorage.getItem(answeredKey) ?? '[]') as string[]
+    localStorage.setItem(answeredKey, JSON.stringify([...saved, id].slice(-500)))
+    this.asks.delete(id)
+    if (yes) return this.joinInvite(ask.invite)
+    this.publish()
+  }
+
+  /** Everything someone needs to join this chat now. */
+  inviteFor(roomId: string): Invite | undefined {
+    const engine = this.engines.get(roomId)
+    if (!engine || engine.out) return
+    const { secret, creator, keys, start, lamport } = engine.getRoom()
+    const invite: Invite = { secret, inviterName: this.self.profile.name }
+    const view = this.views.get(roomId)
+    if (view?.hasExplicitTitle) invite.title = view.title
+    if (creator ?? view?.creator) invite.creator = creator ?? view?.creator
+    if (keys || start) Object.assign(invite, { roomId, lamport })
+    return invite
+  }
+
+  /** People from our other chats who aren't in this one. Reached through the smallest chat we share. */
+  contacts(roomId: string): Contact[] {
+    const here = new Set(this.views.get(roomId)?.members.map(m => m.pub))
+    const found = new Map<string, Contact>()
+    for (const view of [...this.views.values()].sort((a, b) => a.members.length - b.members.length)) {
+      const engine = this.engines.get(view.id)
+      if (view.id === roomId || view.out || engine?.recovering) continue
+      for (const { pub, name, emoji, color, isSelf } of view.members)
+        if (!isSelf && !here.has(pub) && !found.has(pub)) found.set(pub, { pub, name, emoji, color, via: view.id })
+    }
+    return [...found.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async addPerson(roomId: string, { pub, name, via }: Contact) {
+    const engine = this.engines.get(roomId)
+    if (!engine) return
+    if (this.views.get(roomId)?.admin) await engine.addMember(pub, name)
+    const { secret, title, creator } = this.inviteFor(roomId)!
+    const invite: ChatInvite = { s: secret, r: roomId, l: engine.getRoom().lamport }
+    if (creator) invite.c = creator
+    if (title) invite.t = title
+    await this.engines.get(via)!.sendInvite(pub, invite)
   }
 
   engine(roomId: string): RoomEngine | undefined {
@@ -602,6 +709,7 @@ export class AppController {
   async createRoom(title?: string): Promise<{ roomId: string; secret: string }> {
     const secret = newRoomSecret()
     const room = await this.newRoomRecord(secret)
+    room.creator = this.self.identity.publicKey
     await this.store.putRoom(room)
     const engine = await this.startRoom(room)
     if (title?.trim()) await engine.setTitle(title.trim())
@@ -610,9 +718,19 @@ export class AppController {
 
   /** Join from an invite. Returns the room id (existing rooms are just opened). */
   async joinInvite(invite: Invite): Promise<string> {
-    const roomId = await roomIdFromSecret(invite.secret)
-    if (this.engines.has(roomId)) return roomId
+    const topic = await roomIdFromSecret(invite.secret)
+    const roomId = invite.roomId ?? topic
+    const existing = this.engines.get(roomId)
+    // Never let a link change the key of a chat we're in: it could be anyone's.
+    if (existing && !existing.out) return roomId
+    if (existing) return this.comeBack(existing, invite, topic)
     const room = await this.newRoomRecord(invite.secret)
+    if (roomId !== topic) {
+      room.id = roomId
+      room.start = topic
+      room.back = room.lamport = Math.min(invite.lamport ?? 0, LIMITS.lamportJump)
+    }
+    if (invite.creator) room.creator = invite.creator
     // A saved clock means this device already knows its own numbering here.
     if ((this.self.restored || this.self.handedOver) && !(await this.store.clock(roomId, this.self.identity.publicKey))?.seq) {
       room.recovering = 'syncing'
@@ -627,6 +745,21 @@ export class AppController {
     await this.store.putRoom(room)
     await this.startRoom(room)
     return roomId
+  }
+
+  /** Let back into a chat we were removed from. */
+  private async comeBack(engine: RoomEngine, invite: Invite, topic: string) {
+    const { out: _out, ...room } = engine.getRoom()
+    // An old link, from before we were removed.
+    if (room.secret === invite.secret || room.keys?.includes(invite.secret)) return room.id
+    this.closeMailbox(room.id)
+    this.engines.delete(room.id)
+    await engine.stop()
+    room.lamport = Math.max(room.lamport, Math.min(invite.lamport ?? 0, room.lamport + LIMITS.lamportJump))
+    await this.store.putRoom({ ...room, keys: [...(room.keys ?? []), room.secret].slice(-LIMITS.oldKeys), secret: invite.secret,
+      start: topic, back: room.lamport, changed: Date.now() })
+    await this.startRoom((await this.store.getRoom(room.id))!)
+    return room.id
   }
 
   private async newRoomRecord(secret: string): Promise<RoomRecord> {
@@ -654,17 +787,13 @@ export class AppController {
     this.publish()
   }
 
-  roomSecret(roomId: string): string | undefined {
-    return this.engines.get(roomId)?.getRoom().secret
-  }
-
   // ------------------------------------------------------ profile/settings
 
   async updateProfile(profile: Profile) {
     this.self = { ...this.self, profile, profileAt: Date.now() }
     await this.store.saveSelf(this.self)
     this.publish()
-    await Promise.all([...this.engines.values()].filter((e) => !e.recovering).map((e) => e.publishProfile()))
+    await Promise.all([...this.engines.values()].filter((e) => !e.recovering && !e.out).map((e) => e.publishProfile()))
   }
 
   async updateSettings(settings: Settings) {

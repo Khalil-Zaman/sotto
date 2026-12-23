@@ -2,9 +2,10 @@
 import { openDB } from 'idb'
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
-import { deriveRoomKeys } from '../crypto/room'
+import { openBox } from '../crypto/box'
+import { deriveRoomKeys, isRoomSecret } from '../crypto/room'
 import { openEvent } from '../crypto/seal'
-import { isPushPayload, isRoomId } from '../protocol/schema'
+import { addressee, isPushPayload, isRoomId } from '../protocol/schema'
 import type { RoomRecord, SelfRecord } from '../storage/types'
 import { putShared } from '../storage/imports'
 import { describe, notifies, showNotice } from './notice'
@@ -44,12 +45,18 @@ async function load(roomId: string) {
 async function read(raw: unknown) {
   if (!isPushPayload(raw)) return
   const { room, me } = await load(raw.r)
-  if (!room || !me) return
+  if (!room || !me || room.out) return
+  // The app may have been closed when the chat's key changed, so the sender includes the new one, sealed to us.
+  const newer = raw.k ? await openBox(room.id, 'push', me.identity, raw.k) : undefined
   const notice = { room: room.id, name: raw.n, title: raw.t, body: 'New message', id: undefined as string | undefined }
-  if (!raw.e) return notice
+  // Someone removed still knows this address. Without a message to check, the current key shows it isn't them.
+  if (!raw.e) return !room.keys?.length || newer === room.secret ? notice : undefined
   // The message proves itself: encrypted with the room key and signed by its author.
-  const opened = await openEvent(raw.e, (await deriveRoomKeys(room.secret)).encKey, room.id)
-  if (!opened.ok || !notifies(opened.inner.type) ||
+  const secrets = [room.secret, ...(isRoomSecret(newer) && newer !== room.secret ? [newer] : []), ...(room.keys ?? []).slice(-2)]
+  let opened = await openEvent(raw.e, (await deriveRoomKeys(secrets[0]!)).encKey, room.id)
+  for (const secret of secrets.slice(1)) if (!opened.ok) opened = await openEvent(raw.e, (await deriveRoomKeys(secret)).encKey, room.id)
+  if (!opened.ok || !notifies(opened.inner) || room.barred?.includes(opened.inner.from) ||
+      ![undefined, me.identity.publicKey].includes(addressee(opened.inner)) ||
       opened.inner.from === me.identity.publicKey || opened.inner.ts + week < Date.now()) return
   return { ...notice, body: describe(opened.inner), id: raw.e.id }
 }

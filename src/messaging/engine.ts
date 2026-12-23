@@ -15,10 +15,11 @@
 import {
   decryptDirect, decryptLegacy, encryptDirect, INBOX_KEEP_MS, INBOX_ROTATE_MS, legacyInboxKey, newInboxKey, type InboxKey,
 } from '../crypto/direct'
+import { openBox, sealBox } from '../crypto/box'
 import { fromB64u, fromUtf8, toB64u, utf8 } from '../crypto/encoding'
 import { deviceHello, verifyDeviceHello, localDevice, type DeviceIdentity } from '../crypto/devices'
 import type { Identity } from '../crypto/identity'
-import { deriveRoomKeys, type RoomKeys } from '../crypto/room'
+import { deriveRoomKeys, isRoomSecret, newRoomSecret, roomIdFromSecret, type RoomKeys } from '../crypto/room'
 import { openEvent, sealEvent, signHello, verifyHello } from '../crypto/seal'
 import {
   SNAP_LIFETIME_MS,
@@ -26,6 +27,7 @@ import {
   LIMITS,
   parseFrame,
   versionFor,
+  type AdminBody,
   type PushNotice,
   type BodyByType,
   type EventType,
@@ -37,6 +39,7 @@ import {
 } from '../protocol/schema'
 import type { RoomTransport, TransportFactory, TransportIssue } from '../network/transport'
 import type { OpenedDirect, RoomRecord, SelfRecord, Store, StoredEvent } from '../storage/types'
+import { accessOf, barred, byOrder, creatorOf, mustRepeat, type RoomAccess } from './admin'
 import { Backoff } from './backoff'
 import { seedShare } from './cards'
 import { buildSummary, chunk, missingFrom } from './sync'
@@ -56,6 +59,8 @@ export interface EngineDeps {
   tickMs?: number
   /** Debounce for batching delivery receipts. */
   receiptDelayMs?: number
+  /** How long to keep talking on the old connection after the key changes, so the change gets passed on. */
+  settleMs?: number
 }
 
 export interface PresencePeer {
@@ -93,6 +98,7 @@ export interface EngineStats {
 
 type Listener = () => void
 
+const OUT = 'You’re no longer in this chat.'
 const RECOVERING = 'Your identity was restored. You can send once another member is online.'
 
 export class RoomEngine {
@@ -148,12 +154,18 @@ export class RoomEngine {
 
   static async open(deps: EngineDeps, room: RoomRecord): Promise<RoomEngine> {
     const keys = await deriveRoomKeys(room.secret)
-    if (keys.roomId !== room.id) throw new Error('room id does not match its secret')
+    if (keys.roomId !== room.id && !room.keys && !room.start) throw new Error('room id does not match its secret')
     const engine = new RoomEngine(deps, room, keys)
+    for (const secret of room.keys ?? []) engine.oldKeys.unshift(await deriveRoomKeys(secret))
     // Never leak a linked signer into a room as an independent legacy member.
     // Linked traffic stays disabled until admission and revocation ship together.
     if (engine.localDevice.role !== 'primary') throw Error('Linked devices cannot join rooms yet.')
     await engine.loadLocalState()
+    const events = await engine.events()
+    // Chats from before there were admins: settle who made it while nobody has a reason to lie about it.
+    if (!room.creator && events.some(e => e.from !== engine.identity.publicKey))
+      await engine.updateRoom({ creator: creatorOf(room, events, engine.identity.publicKey) })
+    await engine.follow()
     return engine
   }
 
@@ -175,6 +187,11 @@ export class RoomEngine {
     this.yielded = true
   }
 
+  /** Removed from the chat. What's here stays readable; nothing is sent or fetched. */
+  get out(): boolean {
+    return this.room.out !== undefined
+  }
+
   private get identity(): Identity {
     return this.deps.getSelf().identity
   }
@@ -182,26 +199,34 @@ export class RoomEngine {
   async start(): Promise<void> {
     if (this.running) return
     this.running = true
+    this.closed = false
     await this.expireAndPrune()
-    await this.ensureProfilePublished()
-    await this.join()
-    this.tick = setInterval(() => void this.onTick(), this.deps.tickMs ?? 15_000)
+    if (!this.out) {
+      await this.ensureProfilePublished()
+      await this.afterChange()
+      await this.join()
+    }
+    this.tick = setInterval(() => void this.onTick().catch(() => undefined), this.deps.tickMs ?? 15_000)
   }
 
   async stop(): Promise<void> {
     this.running = false
     if (this.tick) clearInterval(this.tick)
     if (this.receiptTimer) clearTimeout(this.receiptTimer)
-    this.tick = this.receiptTimer = null
+    if (this.moveTimer) clearTimeout(this.moveTimer)
+    this.tick = this.receiptTimer = this.moveTimer = null
     await this.flushReceipts()
     await this.leaveTransport()
     await this.chain.catch(() => undefined)
+    this.closed = true
     this.emit()
   }
+  /** Stopped for good: the rest of a batch still arriving must not overwrite what a newer engine stores. */
+  private closed = false
 
   /** Call when the app returns to the foreground or the network comes back. */
   resume(): void {
-    if (!this.running) return
+    if (!this.running || this.out) return
     if (this.transport && this.transport.peers().length > 0) {
       this.sendSummary()
       return
@@ -211,11 +236,11 @@ export class RoomEngine {
   }
 
   private async join() {
-    if (!this.running || this.transport) return
+    if (!this.running || this.transport || this.out) return
     this.joining ??= (async () => {
       this.lastJoinAt = this.now()
       try {
-        const t = await this.deps.transports.join({ roomId: this.roomId, password: this.keys.signalPassword })
+        const t = await this.deps.transports.join({ roomId: this.keys.roomId, password: this.keys.signalPassword })
         if (!this.running) {
           await t.leave()
           return
@@ -263,6 +288,7 @@ export class RoomEngine {
   private async onTick() {
     if (!this.running) return
     await this.expireAndPrune()
+    if (this.out) return
     if (!this.recovering) await this.ensureInboxPublished(await this.rotateInbox())
     const peers = this.transport?.peers() ?? []
     if (peers.length > 0) {
@@ -433,6 +459,161 @@ export class RoomEngine {
     }
     if (this.pendingDelivered.size) this.scheduleReceipts()
     if (changed) this.emit()
+  }
+
+  // ---------------------------------------------------- who runs the chat
+
+  private oldKeys: RoomKeys[] = []
+  private access?: RoomAccess
+  private moveTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Open an event written under any key this chat has had. */
+  async open(sealed: SealedEvent) {
+    let topic = this.keys.roomId
+    let result = await openEvent(sealed, this.keys.encKey, this.roomId)
+    for (const keys of this.oldKeys) {
+      if (result.ok || result.error !== 'decrypt-failed') break
+      topic = keys.roomId
+      result = await openEvent(sealed, keys.encKey, this.roomId)
+    }
+    return { ...result, topic }
+  }
+
+  isBarred(pub: string) {
+    return !!this.access && barred(this.access, pub)
+  }
+
+  /** Replay the admin changes. If they lead to another key, or out of the chat, go there. Must run inside `locked`. */
+  private async follow() {
+    const self = this.identity.publicKey
+    const events = await this.deps.store.roomEvents(this.roomId)
+    const live = events.filter(e => !e.gone && e.inner).sort(byOrder)
+    const access = this.access = accessOf(this.room, live, self, creatorOf(this.room, events, self))
+    const removed = [...access.removed.keys()]
+    if (removed.join() !== (this.room.barred ?? []).join()) await this.updateRoom({ barred: removed,
+      pushTargets: this.room.pushTargets?.filter(t => !access.removed.has(t.from)) })
+    if (this.out) return
+    if (barred(access, self)) return this.leave()
+    if (access.topic === this.keys.roomId) return
+    const known = await this.secretFor(access.topic)
+    const change = access.change?.inner?.body as Extract<AdminBody, { op: 'key' }> | undefined
+    const box = change?.next === access.topic ? change.boxes[self] : undefined
+    const secret = known ?? (box && await openBox(this.roomId, 'key', this.identity, box))
+    if (!isRoomSecret(secret) || await roomIdFromSecret(secret) !== access.topic) return this.leave()
+    await this.adopt(secret)
+  }
+
+  private async secretFor(topic: string) {
+    for (const secret of [this.room.secret, ...(this.room.keys ?? [])])
+      if (await roomIdFromSecret(secret) === topic) return secret
+  }
+
+  /** Write under this key from now on. Must run inside `locked`. */
+  private async adopt(secret: string) {
+    const next = await deriveRoomKeys(secret)
+    this.oldKeys = [this.keys, ...this.oldKeys].filter(k => k.roomId !== next.roomId)
+    this.keys = next
+    await this.updateRoom({ secret, changed: this.now(),
+      keys: [...(this.room.keys ?? []), this.room.secret].filter(k => k !== secret).slice(-LIMITS.oldKeys) })
+    if (!this.running) return
+    // Whoever else is connected may still need the change from us.
+    if (this.moveTimer) clearTimeout(this.moveTimer)
+    this.moveTimer = setTimeout(() => {
+      this.moveTimer = null
+      void this.rejoin().then(() => this.afterChange()).catch(() => undefined)
+    }, this.deps.settleMs ?? 2000)
+  }
+
+  private async leave() {
+    await this.updateRoom({ out: this.now() })
+    // Not awaited: this runs inside the queue the transport's handlers wait for.
+    void this.leaveTransport().then(() => this.emit())
+  }
+
+  /** What only the person who changed the key does next. */
+  private async afterChange() {
+    if (this.recovering || this.out || !this.access) return
+    const self = this.identity.publicKey
+    if (mustRepeat(this.access, self)) return this.changeKey({})
+    const { change } = this.access
+    if (change?.from !== self || (change.inner!.body as { next?: string }).next !== this.keys.roomId) return
+    const before = this.room.keys?.at(-1)
+    const told = (await this.events()).some(e => e.from === self && e.seq > change.seq &&
+      (e.inner?.body as Partial<AdminBody> | undefined)?.op === 'prev')
+    if (before && !told) await this.publish('admin', { op: 'prev', secret: before })
+  }
+
+  private mustBeAdmin() {
+    if (!this.access?.admins.has(this.identity.publicKey)) throw Error('Only admins can do that.')
+    return this.access
+  }
+
+  /**
+   * Replace the chat's key, leaving out whoever is being removed. It is sealed
+   * to each person who stays, so it can travel the usual way.
+   */
+  private async changeKey({ remove, lock }: { remove?: string[]; lock?: true }) {
+    await this.locked(() => this.follow()) // who is here may have changed since the last admin change
+    const access = this.mustBeAdmin()
+    const secret = newRoomSecret()
+    const next = await roomIdFromSecret(secret)
+    const staying = new Set([this.identity.publicKey, ...access.members, ...access.invited.keys()])
+    remove?.forEach(who => staying.delete(who))
+    if (staying.size > LIMITS.keyBoxes) throw Error(`This works in chats of up to ${LIMITS.keyBoxes} people.`)
+    const boxes: Record<string, string> = {}
+    for (const who of staying) boxes[who] = await sealBox(this.roomId, 'key', who, secret)
+    // Kept before anything is sent, or a crash here would lock us out too.
+    await this.locked(() => this.updateRoom({ keys: [...(this.room.keys ?? []), secret].slice(-LIMITS.oldKeys) }))
+    const body: AdminBody = { op: 'key', base: this.keys.roomId, next, boxes }
+    if (remove) body.remove = remove
+    if (lock) body.lock = lock
+    await this.publish('admin', body)
+  }
+
+  async removeMember(who: string) {
+    const access = this.mustBeAdmin()
+    if (who === access.creator || who === this.identity.publicKey) throw Error('This person can’t be removed.')
+    await this.changeKey({ remove: [who] })
+  }
+
+  async setLocked(on: boolean) {
+    const access = this.mustBeAdmin()
+    if (on === access.locked) return
+    if (on) await this.changeKey({ lock: true })
+    else await this.publish('admin', { op: 'open' })
+  }
+
+  async setAdmin(who: string, on: boolean) {
+    this.mustBeAdmin()
+    await this.publish('admin', { op: 'admin', who, on })
+  }
+
+  /** Let someone in, or back in. They still need the key: see `inviteTo`. */
+  async addMember(who: string, name: string) {
+    this.mustBeAdmin()
+    await this.publish('admin', { op: 'add', who, name: name.slice(0, LIMITS.displayNameChars) })
+  }
+
+  /** Invite someone in this chat to another one. Only they can read it. */
+  async sendInvite(who: string, invite: object) {
+    await this.publish('admin', { op: 'invite', who, box: await sealBox(this.roomId, 'invite', who, JSON.stringify(invite)) })
+  }
+
+  /** For a notification, in case the person's app was closed when the key changed. */
+  async keyFor(who: string) {
+    return this.room.keys?.length ? sealBox(this.roomId, 'push', who, this.room.secret) : undefined
+  }
+
+  /** Changes to pass on to people who were away, newest first. */
+  async adminEvents() {
+    return (await this.events()).filter(e => e.type === 'admin' && e.sealed && e.inner && !this.access?.hidden.has(e.id) &&
+      (e.inner.body as AdminBody).op !== 'invite').sort((a, b) => byOrder(b, a)).slice(0, 40)
+  }
+
+  async markNoticed(topic: string, ts: number) {
+    await this.locked(async () => {
+      if (this.running && ts > (this.room.noticed?.[topic] ?? 0)) await this.updateRoom({ noticed: { ...this.room.noticed, [topic]: ts } })
+    })
   }
 
   /** All locally stored events for this room (including tombstones). */
@@ -635,6 +816,7 @@ export class RoomEngine {
     await this.deps.ready?.()
     const record = await this.locked(async () => {
       if (this.recovering) throw Error(RECOVERING)
+      if (this.out) throw Error(OUT)
       const now = this.now()
       if (!this.running && (type === 'part' || type === 'snap')) throw Error('Room closed during send.')
       const seq = this.room.seq + 1
@@ -665,6 +847,7 @@ export class RoomEngine {
         acked: false,
       }
       if (inner.exp !== undefined) stored.exp = inner.exp
+      if (this.keys.roomId !== this.roomId) stored.k = this.keys.roomId
       // Persist first: if the tab dies right now the message is still in the outbox.
       await this.updateRoom({
         seq,
@@ -672,6 +855,7 @@ export class RoomEngine {
         lastActivity: type === 'chat' || type === 'snap' ? now : this.room.lastActivity,
       }, stored)
       this.pendingCount++
+      if (type === 'admin') await this.follow()
       return stored
     })
     this.broadcast([record.sealed!])
@@ -726,7 +910,7 @@ export class RoomEngine {
   async markRead(): Promise<void> {
     const self = this.identity.publicKey
     await this.locked(() => this.updateRoom({ lastReadAt: this.now() }))
-    if (this.recovering || !this.deps.getSelf().settings.readReceipts) {
+    if (this.recovering || this.out || !this.deps.getSelf().settings.readReceipts) {
       this.emit()
       return
     }
@@ -752,12 +936,12 @@ export class RoomEngine {
     if (this.receiptTimer || !this.running) return
     this.receiptTimer = setTimeout(() => {
       this.receiptTimer = null
-      void this.flushReceipts()
+      void this.flushReceipts().catch(() => undefined) // removed meanwhile
     }, this.deps.receiptDelayMs ?? 1200)
   }
 
   private async flushReceipts() {
-    if (this.recovering) return
+    if (this.recovering || this.out) return
     const ids = [...this.pendingDelivered].filter((id) => !this.receiptedDelivered.has(id))
     this.pendingDelivered.clear()
     for (const batch of chunk(ids, LIMITS.idsPerList)) {
@@ -777,7 +961,9 @@ export class RoomEngine {
     const body = mine?.inner?.body as BodyByType['profile'] | undefined
     if (body && this.room.handoverAt) await this.deps.adoptProfile?.(body, mine!.ts)
     const p = this.deps.getSelf().profile
-    if (!body || body.name !== p.name || body.emoji !== p.emoji || body.color !== p.color) {
+    // Let back in: nothing we said before then counts, so introduce ourselves again.
+    const returned = this.room.back !== undefined && mine && mine.lamport <= this.room.back
+    if (!body || returned || body.name !== p.name || body.emoji !== p.emoji || body.color !== p.color) {
       await this.publishProfile()
     }
     await this.ensureInboxPublished(await this.rotateInbox(), events)
@@ -861,6 +1047,7 @@ export class RoomEngine {
   }
 
   async onFrame(raw: unknown, fromPeer: string): Promise<void> {
+    if (this.out) return
     const frame = parseFrame(raw)
     if (!frame) return this.reject('bad-frame')
     switch (frame.t) {
@@ -891,7 +1078,9 @@ export class RoomEngine {
         const events = await this.events()
         // Legacy clients cannot acknowledge new event types. Exclude those
         // before paging so media never crowds chat out of their sync replies.
-        const compatible = this.v2Peers.has(fromPeer) ? events : events.filter(e => e.sealed?.v === 1)
+        // On our way to a new key, this connection is only for telling people so. Its old links may still be about.
+        const compatible = this.moveTimer ? events.filter(e => e.type === 'admin') :
+          this.v2Peers.has(fromPeer) ? events : events.filter(e => e.sealed?.v === 1)
         const missing = missingFrom(frame.s, compatible, 2000, this.peerHas.get(fromPeer))
         for (const batch of eventBatches(missing.map(e => e.sealed!))) {
           this.sendTo(fromPeer, { t: 'ev', e: batch, s: 1 })
@@ -1064,7 +1253,8 @@ export class RoomEngine {
       this.stats.duplicates++
       return 'duplicate'
     }
-    const opened = await openEvent(sealed, this.keys.encKey, this.roomId)
+    if (this.out || this.closed) return 'rejected'
+    const opened = await this.open(sealed)
     if (!opened.ok) {
       this.reject(opened.error)
       return 'rejected'
@@ -1099,6 +1289,7 @@ export class RoomEngine {
       receivedAt: now,
     }
     if (inner.exp !== undefined) record.exp = inner.exp
+    if (opened.topic !== this.roomId) record.k = opened.topic
     if (expired) record.gone = true
     else {
       record.sealed = sealed
@@ -1113,7 +1304,21 @@ export class RoomEngine {
     if (!expired && inner.type === 'opened' && 'box' in inner.body && inner.from !== this.identity.publicKey) {
       await this.readReceiptBox(record)
     }
+    if (inner.type === 'admin') await this.onAdmin(inner.body as AdminBody)
+    else if (this.access?.removed.get(inner.from)?.since.has(opened.topic)) await this.follow() // back with a new link
     return record
+  }
+
+  private async onAdmin(body: AdminBody) {
+    if (body.op === 'invite') return
+    if (body.op !== 'prev') return this.follow()
+    if (this.access?.linked) return // we have them all
+    const keys = this.room.keys ?? []
+    if (keys.includes(body.secret) || body.secret === this.room.secret || keys.length >= LIMITS.oldKeys) return
+    this.oldKeys.push(await deriveRoomKeys(body.secret))
+    await this.updateRoom({ keys: [body.secret, ...keys], changed: this.room.changed ?? this.now() })
+    // Peers already offered what was written under it, and we couldn't open it then.
+    setTimeout(() => this.sendSummary())
   }
 
   // --------------------------------------------------- expiry and bounds
@@ -1128,7 +1333,7 @@ export class RoomEngine {
       if (overflow > 0) {
         // oldest first, but never an own event still waiting to be sent
         live
-          .filter((e) => !(e.from === this.identity.publicKey && !e.acked))
+          .filter((e) => !(e.from === this.identity.publicKey && !e.acked) && e.type !== 'admin')
           .sort((a, b) => a.lamport - b.lamport)
           .slice(0, overflow)
           .forEach((e) => toBury.add(e))

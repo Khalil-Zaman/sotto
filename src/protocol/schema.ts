@@ -34,6 +34,10 @@ export const LIMITS = {
   ciphertextChars: 24_000,
   /** Max distinct senders in a sync summary. */
   summarySenders: 256,
+  /** Max people a chat's new key can be sealed to in one event. */
+  keyBoxes: 100,
+  /** Max earlier keys a chat remembers. */
+  oldKeys: 64,
   /** Max explicit sequence numbers per sender in a summary. */
   summaryExtras: 512,
   /** Max bytes of one inbound frame (enforced by the transport). */
@@ -48,7 +52,7 @@ export const LIMITS = {
   seqJump: 1_000_000,
 } as const
 
-export type EventType = 'chat' | 'reaction' | 'receipt' | 'profile' | 'room' | 'part' | 'snap' | 'opened' | 'thread' | 'inbox'
+export type EventType = 'chat' | 'reaction' | 'receipt' | 'profile' | 'room' | 'part' | 'snap' | 'opened' | 'thread' | 'inbox' | 'admin'
 
 export const formats = ['image/jpeg', 'audio/webm', 'audio/mp4', 'audio/ogg', 'video/webm', 'video/mp4'] as const
 export const modes = ['once', 'ten', 'day', 'keep', 'story', 'draw', 'caption', 'hunt'] as const
@@ -66,8 +70,26 @@ export interface SnapBody {
 }
 export interface ThreadBody { root: string; text: string; award?: string }
 
+/**
+ * Running a chat. Which of these count is decided in messaging/admin.ts by
+ * replaying them in order: only an admin's do, apart from 'invite'.
+ */
+export type AdminBody =
+  /**
+   * A new key for the chat, sealed to everyone who stays. Written under the old
+   * key, because that is the one everyone has. base and next name the two keys.
+   */
+  | { op: 'key'; base: string; next: string; boxes: Record<string, string>; remove?: string[]; lock?: true }
+  /** First thing written under a new key: the one before it, so newcomers can read what came earlier. */
+  | { op: 'prev'; secret: string }
+  | { op: 'open' }
+  | { op: 'admin'; who: string; on: boolean }
+  | { op: 'add'; who: string; name: string }
+  /** An invitation to another chat, readable only by `who`. */
+  | { op: 'invite'; who: string; box: string }
+
 export function versionFor(type: EventType) {
-  return type === 'inbox' || type === 'part' || type === 'snap' || type === 'opened' || type === 'thread' ? 2 : 1
+  return type === 'inbox' || type === 'part' || type === 'snap' || type === 'opened' || type === 'thread' || type === 'admin' ? 2 : 1
 }
 
 export interface ChatBody {
@@ -103,6 +125,7 @@ export interface BodyByType {
   /** target: public opening. box: a direct payload, readable only by the snap's sender, naming the target. */
   opened: { target: string } | { box: string }
   thread: ThreadBody
+  admin: AdminBody
   chat: ChatBody
   reaction: ReactionBody
   receipt: ReceiptBody
@@ -214,6 +237,9 @@ export function isEmoji(v: unknown): v is string {
   return /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(v)
 }
 
+/** X25519 key, nonce, tag and a chat key written as 43 characters (crypto/box.ts). */
+const KEY_BOX_BYTES = 32 + 12 + 16 + 43
+
 const cleanText = (v: string) => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v)
 
 function validBody(type: EventType, body: unknown): boolean {
@@ -224,6 +250,26 @@ function validBody(type: EventType, body: unknown): boolean {
     case 'part':
       return hasOnlyKeys(body, ['data']) && isStr(body.data, LIMITS.partChars, 2) &&
         body.data.length % 4 !== 1 && isB64u(body.data)
+    case 'admin':
+      switch (body.op) {
+        case 'key': {
+          const boxes = isObj(body.boxes) ? Object.entries(body.boxes) : []
+          return hasOnlyKeys(body, ['op', 'base', 'next', 'boxes', 'remove', 'lock']) && isRoomId(body.base) &&
+            isRoomId(body.next) && body.base !== body.next && boxes.length > 0 && boxes.length <= LIMITS.keyBoxes &&
+            boxes.every(([pub, box]) => isPub(pub) && isB64u(box, KEY_BOX_BYTES)) &&
+            (body.lock === undefined || body.lock === true) &&
+            (body.remove === undefined || (Array.isArray(body.remove) && body.remove.length > 0 &&
+              body.remove.length <= LIMITS.keyBoxes && body.remove.every(isPub)))
+        }
+        case 'prev': return hasOnlyKeys(body, ['op', 'secret']) && isB64u(body.secret, 32)
+        case 'open': return hasOnlyKeys(body, ['op'])
+        case 'admin': return hasOnlyKeys(body, ['op', 'who', 'on']) && isPub(body.who) && typeof body.on === 'boolean'
+        case 'add': return hasOnlyKeys(body, ['op', 'who', 'name']) && isPub(body.who) &&
+          isStr(body.name, LIMITS.displayNameChars, 1) && cleanText(body.name)
+        case 'invite': return hasOnlyKeys(body, ['op', 'who', 'box']) && isPub(body.who) &&
+          isStr(body.box, 1400, 100) && isB64u(body.box)
+      }
+      return false
     case 'thread':
       return hasOnlyKeys(body, ['root', 'text', 'award']) && isEventId(body.root) &&
         isStr(body.text, 500, 1) && !!body.text.trim() && cleanText(body.text) &&
@@ -280,7 +326,7 @@ function validBody(type: EventType, body: unknown): boolean {
   }
 }
 
-const EVENT_TYPES: readonly EventType[] = ['chat', 'reaction', 'receipt', 'profile', 'room', 'part', 'snap', 'opened', 'thread', 'inbox']
+const EVENT_TYPES: readonly EventType[] = ['chat', 'reaction', 'receipt', 'profile', 'room', 'part', 'snap', 'opened', 'thread', 'inbox', 'admin']
 
 export function isInnerEvent(v: unknown): v is InnerEvent {
   if (!isObj(v)) return false
@@ -293,6 +339,7 @@ export function isInnerEvent(v: unknown): v is InnerEvent {
   if (v.exp !== undefined && !isInt(v.exp, 0)) return false
   if (!validBody(v.type as EventType, v.body)) return false
   if (v.type === 'snap' && (v.body as SnapBody).to === v.from) return false
+  if (v.type === 'admin') return v.exp === undefined // everyone has to be able to replay these
   if (v.type === 'snap' && ['once', 'ten', 'story', 'day'].includes((v.body as SnapBody).mode)) {
     return isInt(v.exp, v.ts + 1, v.ts + SNAP_LIFETIME_MS)
   }
@@ -416,6 +463,20 @@ export function isPushNotice(x: unknown): x is PushNotice {
   return isObj(x) && hasOnlyKeys(x, ['from', 'ts', 'sub', 'sig']) && isPub(x.from) && isInt(x.ts, 1) &&
     isSig(x.sig) && (x.sub === null || isPushSub(x.sub))
 }
+/** Who a message is for, when that isn't everyone. */
+export function addressee(inner: InnerEvent): string | undefined {
+  if (inner.type === 'snap') return (inner.body as SnapBody).to
+  const body = inner.body as AdminBody
+  return inner.type === 'admin' && body.op === 'invite' ? body.who : undefined
+}
+
+/** What a direct invitation to another chat contains: the same as an invite link. */
+export interface ChatInvite { s: string; r: string; l: number; c?: string; t?: string }
+export function isChatInvite(x: unknown): x is ChatInvite {
+  return isObj(x) && hasOnlyKeys(x, ['s', 'r', 'l', 'c', 't']) && isB64u(x.s, 32) && isRoomId(x.r) && isInt(x.l) &&
+    (x.c === undefined || isPub(x.c)) && (x.t === undefined || (isStr(x.t, LIMITS.roomTitleChars) && cleanText(x.t)))
+}
+
 export function isPushPacket(x: unknown): x is PushPacket {
   return isObj(x) && hasOnlyKeys(x, ['v', 'until', 'push']) && x.v === 1 && isInt(x.until, 1) && isPushNotice(x.push)
 }
@@ -437,20 +498,25 @@ export interface Handover {
   profile: ProfileBody
   receipts: boolean
   offline?: boolean
-  rooms: { s: string; q: number; l: number; t?: string; o?: boolean }[]
+  /** i: chat id, once its key has changed. c: who created it. */
+  rooms: { s: string; q: number; l: number; t?: string; o?: boolean; i?: string; c?: string }[]
 }
 export function isHandover(x: unknown): x is Handover {
   const flag = (v: unknown) => v === undefined || typeof v === 'boolean'
   return isObj(x) && hasOnlyKeys(x, ['v', 'at', 'key', 'profile', 'receipts', 'offline', 'rooms']) && x.v === 1 &&
     isInt(x.at, 1) && isB64u(x.key, 32) && validBody('profile', x.profile) && typeof x.receipts === 'boolean' && flag(x.offline) &&
-    Array.isArray(x.rooms) && x.rooms.length <= 200 && x.rooms.every(r => isObj(r) && hasOnlyKeys(r, ['s', 'q', 'l', 't', 'o']) &&
-      isB64u(r.s, 32) && isInt(r.q) && isInt(r.l) && flag(r.o) && (r.t === undefined || (isStr(r.t, LIMITS.roomTitleChars) && cleanText(r.t))))
+    Array.isArray(x.rooms) && x.rooms.length <= 200 && x.rooms.every(r => isObj(r) && hasOnlyKeys(r, ['s', 'q', 'l', 't', 'o', 'i', 'c']) &&
+      isB64u(r.s, 32) && (r.i === undefined || isRoomId(r.i)) && (r.c === undefined || isPub(r.c)) && isInt(r.q) && isInt(r.l) && flag(r.o) && (r.t === undefined || (isStr(r.t, LIMITS.roomTitleChars) && cleanText(r.t))))
 }
 
-/** Decrypted notification. `e` is the sealed message itself, left out when it doesn't fit. */
-export interface PushPayload { r: string; n: string; t?: string; e?: SealedEvent }
+/**
+ * Decrypted notification. `e` is the sealed message itself, left out when it
+ * doesn't fit. `k` is the chat's current key sealed to the recipient, sent once
+ * it has changed: their app may have been closed since.
+ */
+export interface PushPayload { r: string; n: string; t?: string; e?: SealedEvent; k?: string }
 export function isPushPayload(x: unknown): x is PushPayload {
-  return isObj(x) && hasOnlyKeys(x, ['r', 'n', 't', 'e']) && isRoomId(x.r) && isStr(x.n, LIMITS.displayNameChars) && cleanText(x.n) &&
+  return isObj(x) && hasOnlyKeys(x, ['r', 'n', 't', 'e', 'k']) && (x.k === undefined || isB64u(x.k, KEY_BOX_BYTES)) && isRoomId(x.r) && isStr(x.n, LIMITS.displayNameChars) && cleanText(x.n) &&
     (x.t === undefined || (isStr(x.t, LIMITS.roomTitleChars) && cleanText(x.t))) && (x.e === undefined || isSealedEvent(x.e))
 }
 
@@ -518,6 +584,11 @@ export function isChatTransfer(v: unknown): v is import('../storage/types').Chat
         isObj(o) && isEventId(o.id) && isPub(o.by) && (o.exp === undefined || isInt(o.exp))))) &&
       (r.pushTargets === undefined || (Array.isArray(r.pushTargets) && r.pushTargets.length <= LIMITS.summarySenders &&
         r.pushTargets.every(isPushNotice))) &&
+      (r.creator === undefined || isPub(r.creator)) && (r.start === undefined || isRoomId(r.start)) &&
+      (r.keys === undefined || (Array.isArray(r.keys) && r.keys.length <= LIMITS.oldKeys && r.keys.every(k => isB64u(k, 32)))) &&
+      (r.barred === undefined || (Array.isArray(r.barred) && r.barred.length <= 1000 && r.barred.every(isPub))) &&
+      [r.back, r.out, r.changed].every(n => n === undefined || isInt(n)) &&
+      (r.noticed === undefined || (isObj(r.noticed) && Object.entries(r.noticed).every(([k, t]) => isRoomId(k) && isInt(t)))) &&
       (r.mailboxChoice === undefined || typeof r.mailboxChoice === 'boolean') &&
       (r.recovering === undefined || r.recovering === 'syncing' || r.recovering === 'done') &&
       (r.inactive === undefined || (isObj(r.inactive) && Object.entries(r.inactive).every(([k, t]) => isPub(k) && isInt(t)))) &&
@@ -527,6 +598,6 @@ export function isChatTransfer(v: unknown): v is import('../storage/types').Chat
   return Array.isArray(v.events) && v.events.every(e => isObj(e) && isEventId(e.id) && isRoomId(e.room) &&
     isPub(e.from) && isInt(e.seq, 1) && isInt(e.lamport, 1) && isInt(e.ts) && isInt(e.receivedAt) &&
     EVENT_TYPES.some(type => e.type === type) && (e.exp === undefined || isInt(e.exp)) &&
-    (e.acked === undefined || typeof e.acked === 'boolean') && (e.queuedUntil === undefined || isInt(e.queuedUntil)) &&
+    (e.k === undefined || isRoomId(e.k)) && (e.acked === undefined || typeof e.acked === 'boolean') && (e.queuedUntil === undefined || isInt(e.queuedUntil)) &&
     e.inner === undefined && (e.gone === true ? e.sealed === undefined : e.gone === undefined && isSealedEvent(e.sealed)))
 }

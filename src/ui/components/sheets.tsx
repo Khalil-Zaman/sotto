@@ -13,11 +13,8 @@ export function InviteSheet({ roomId, open, onClose }: { roomId: string; open: b
   const snap = useSnapshot()
   const [copied, setCopied] = useState(false)
   const room = snap.rooms.find((r) => r.id === roomId)
-  const secret = controller.roomSecret(roomId)
-  if (!secret || !room) return null
-  const invite: Parameters<typeof buildInviteLink>[1] = { secret }
-  if (snap.self) invite.inviterName = snap.self.profile.name
-  if (room.hasExplicitTitle) invite.title = room.title
+  const invite = controller.inviteFor(roomId)
+  if (!invite || !room) return null
   const link = buildInviteLink(appBaseUrl(), invite)
   const canShare = typeof navigator.share === 'function'
 
@@ -39,9 +36,18 @@ export function InviteSheet({ roomId, open, onClose }: { roomId: string; open: b
   }
 
   return (
-    <Sheet open={open} onClose={onClose} title="Invite to chat">
+    <Sheet open={open} onClose={onClose} title={`Add people${room.hasExplicitTitle ? ` to ${room.title}` : ''}`}>
+      {room.locked && !room.admin ? (
+        <p className="text-[15px] text-slate-600 dark:text-slate-300">This chat is locked. Only admins can add people.</p>
+      ) : <>
+      <Contacts roomId={roomId} />
+      {room.locked ? (
+        <p className="text-[15px] text-slate-600 dark:text-slate-300">
+          This chat is locked, so invite links are off. To add someone who isn’t listed here, unlock it in Chat details first.
+        </p>
+      ) : <>
       <p className="mb-3 text-[15px] text-slate-600 dark:text-slate-300">
-        Send this link to the people you want in <strong className="text-slate-900 dark:text-white">{room.title}</strong>.
+        Or send this link to the people you want in <strong className="text-slate-900 dark:text-white">{room.title}</strong>.
         They tap it and they're in, with no sign-up.
       </p>
       <div
@@ -63,11 +69,43 @@ export function InviteSheet({ roomId, open, onClose }: { roomId: string; open: b
       <p className="mt-4 flex gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
         <LockIcon size={18} className="mt-0.5 shrink-0" />
         <span>
-          The link is the key. Anyone who has it can read this chat and join, now and later, and it can't be
-          revoked. Share it only with people you trust, ideally in a private message.
+          The link is the key. Anyone who has it can read this chat and join. Share it only with people you trust,
+          ideally in a private message. It stops working when an admin removes someone or locks the chat.
         </span>
       </p>
+      </>}
+      </>}
     </Sheet>
+  )
+}
+
+/** People we already share another chat with. No link needed. */
+function Contacts({ roomId }: { roomId: string }) {
+  const controller = useController()
+  const [asked, setAsked] = useState<Record<string, 'busy' | 'done' | 'failed'>>({})
+  const people = controller.contacts(roomId)
+  if (!people.length) return null
+  const add = async (person: (typeof people)[number]) => {
+    setAsked(a => ({ ...a, [person.pub]: 'busy' }))
+    const result = await controller.addPerson(roomId, person).then(() => 'done' as const, () => 'failed' as const)
+    setAsked(a => ({ ...a, [person.pub]: result }))
+  }
+  return (
+    <section aria-label="People you know" className="mb-4">
+      <p className="mb-1 text-[15px] text-slate-600 dark:text-slate-300">From your other chats. They’ll be asked if they want to join.</p>
+      <ul className="max-h-60 divide-y divide-slate-900/5 overflow-y-auto dark:divide-white/5">
+        {people.map(p => (
+          <li key={p.pub} className="flex items-center gap-3 py-2">
+            <Avatar emoji={p.emoji} color={p.color} size={36} />
+            <span className="min-w-0 flex-1 truncate font-medium text-slate-900 dark:text-slate-100">{p.name}</span>
+            {asked[p.pub] === 'done' ? <span role="status" className="px-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">Asked</span> :
+              <Button variant="secondary" disabled={asked[p.pub] === 'busy'} onClick={() => void add(p)}>
+                {asked[p.pub] === 'failed' ? 'Try again' : 'Add'}<span className="sr-only"> {p.name}</span>
+              </Button>}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

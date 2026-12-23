@@ -1,17 +1,18 @@
 import { fromB64u, toB64u } from '../crypto/encoding'
 import { mailboxKeys, pack, signRelay, unpack, verifyRelay } from '../crypto/mail'
-import { deriveRoomKeys } from '../crypto/room'
+import { roomIdFromSecret } from '../crypto/room'
 import { signClaim, verifyClaim } from '../crypto/handover'
 import { signNotice, verifyNotice } from '../crypto/push'
-import { openEvent } from '../crypto/seal'
 import type { RoomEngine } from '../messaging/engine'
 import { Blossom } from '../network/blossom'
 import { relays, media, provider } from './mailConfig'
 import { exchange, mailKind } from '../network/relay'
-import { isBundle, isClaimPacket, isMailPacket, isPushPacket, type ClaimPacket, LIMITS, type MailPacket, type PushPacket, type PushSub, type RelayEvent, type SnapBody } from '../protocol/schema'
+import { isBundle, isClaimPacket, isMailPacket, isPushPacket, type AdminBody, type ClaimPacket, LIMITS, type MailPacket, type PushPacket, type PushSub, type RelayEvent, type SnapBody } from '../protocol/schema'
 import type { SelfRecord, StoredEvent } from '../storage/types'
 
 const week = 7 * 86400000
+/** Admin changes, likewise, for people who have been away. */
+const noticeEvery = 2 * 86400000
 /** Our notification address, refreshed well before relays drop it. */
 const announceEvery = 2 * 86400000
 const seconds = (time: number) => String(Math.floor(time / 1000))
@@ -48,13 +49,18 @@ export class Mailbox {
 
   constructor(private engine: RoomEngine, private self: string, private notify: () => void,
     private hooks: { self?: () => SelfRecord; push?: () => PushSub | undefined; queued?: (id: string) => void
-      checked?: () => void; moved?: (ts: number) => void } = {}) {
-    engine.onOutgoing = this.wake
+      checked?: () => void; moved?: (ts: number) => void } = {},
+    /**
+     * An earlier key of this chat. People who were away still read and write at
+     * its address, so for a while we leave the change there and collect what they sent.
+     */
+    private old?: string) {
+    if (!old) engine.onOutgoing = this.wake
     this.wake()
   }
 
   stop() {
-    this.engine.onOutgoing = undefined
+    if (!this.old) this.engine.onOutgoing = undefined
     this.cancel.abort()
     clearTimeout(this.timer)
     this.posts.clear()
@@ -73,9 +79,14 @@ export class Mailbox {
     this.timer = setTimeout(() => void this.run(), 200)
   }
 
+  /** Early on, people who haven't heard are still writing to the old address. Later it only needs the change left there. */
+  private quiet() {
+    return (this.engine.getRoom().changed ?? 0) + week + 86400000 > Date.now() ? 60000 : 3600000
+  }
+
   /** The app is closing: upload what was just written now, while there is still time. */
   hurry() {
-    if (this.cancel.signal.aborted || this.lastScan === this.engine.getRoom().seq) return
+    if (this.cancel.signal.aborted || this.old || this.lastScan === this.engine.getRoom().seq) return
     if (this.running) {
       this.again = this.urgent = true
       return
@@ -95,7 +106,7 @@ export class Mailbox {
       this.hooks.checked?.()
       if (!this.cancel.signal.aborted) {
         this.notify()
-        this.timer = setTimeout(() => void this.run(), this.urgent ? 0 : this.again ? 200 : 30000)
+        this.timer = setTimeout(() => void this.run(), this.urgent ? 0 : this.again ? 200 : this.old ? this.quiet() : 30000)
         this.again = this.urgent = false
       }
     }
@@ -104,10 +115,15 @@ export class Mailbox {
   private async sync() {
     const room = this.engine.getRoom()
     if (!relays.length || !room.mailbox || room.mailbox.provider !== provider) return false
-    const { tag, key } = await mailboxKeys(room.secret)
-    const { encKey } = await deriveRoomKeys(room.secret)
+    const secret = this.old ?? room.secret
+    const { tag, key } = await mailboxKeys(secret)
     const now = Date.now()
     for (const [id, post] of this.posts) if (post.until <= now) this.posts.delete(id)
+    await this.passOn(await roomIdFromSecret(secret), key, now)
+    if (this.old) {
+      const results = await this.visitAll(this.links.filter(l => l.retry <= now), tag, key, now)
+      return results.some(r => r?.clean)
+    }
     // No new local sequence since the last successful flush. Avoid loading
     // every stored media chunk on idle polls.
     const events = this.lastScan === room.seq ? [] : await this.engine.events()
@@ -161,25 +177,7 @@ export class Mailbox {
     // Rest failing relays while another works, so they can't slow each cycle.
     const ready = this.links.filter(l => l.retry <= now)
     const links = ready.length ? ready : this.links
-    // Readers ask for packets by signing time. Sign again before a late retry,
-    // or anyone who polled in between would never request it. Sign once here,
-    // not per relay, so every relay holds the same packet.
-    for (const post of this.posts.values()) {
-      if (links.some(l => post.waiting.has(l.url)) && (!post.event || post.event.created_at < now / 1000 - 30))
-        post.event = await signRelay(mailKind, [['t', tag], ['expiration', seconds(post.until)]], post.content)
-    }
-    const results = await Promise.all(links.map(async link => {
-      try {
-        const done = await this.visit(link, tag, key, encKey, now)
-        link.failed = 0
-        link.retry = 0
-        return done
-      } catch {
-        this.cancel.signal.throwIfAborted()
-        link.retry = now + Math.min(900000, 30000 * 2 ** link.failed++)
-        return undefined
-      }
-    }))
+    const results = await this.visitAll(links, tag, key, now)
     if (results.every(r => !r)) {
       this.rotation++
       throw Error('Relay unavailable')
@@ -202,8 +200,31 @@ export class Mailbox {
     return ok
   }
 
+  /** Send whatever each relay is waiting for, and read what's new. */
+  private async visitAll(links: Link[], tag: string, key: Uint8Array, now: number) {
+    // Readers ask for packets by signing time. Sign again before a late retry,
+    // or anyone who polled in between would never request it. Sign once here,
+    // not per relay, so every relay holds the same packet.
+    for (const post of this.posts.values()) {
+      if (links.some(l => post.waiting.has(l.url)) && (!post.event || post.event.created_at < now / 1000 - 30))
+        post.event = await signRelay(mailKind, [['t', tag], ['expiration', seconds(post.until)]], post.content)
+    }
+    return Promise.all(links.map(async link => {
+      try {
+        const done = await this.visit(link, tag, key, now)
+        link.failed = 0
+        link.retry = 0
+        return done
+      } catch {
+        this.cancel.signal.throwIfAborted()
+        link.retry = now + Math.min(900000, 30000 * 2 ** link.failed++)
+        return undefined
+      }
+    }))
+  }
+
   /** One session with one relay. Throws if it was unreachable. */
-  private async visit(link: Link, tag: string, key: Uint8Array, encKey: CryptoKey, now: number) {
+  private async visit(link: Link, tag: string, key: Uint8Array, now: number) {
     const outgoing = [...this.posts].filter(([, p]) => p.waiting.has(link.url)).slice(0, 40)
     const events = outgoing.map(([, p]) => p.event!)
     const { incoming, accepted, complete } = await exchange(link.url, tag, events, this.cancel.signal, link.since)
@@ -235,7 +256,7 @@ export class Mailbox {
       if (this.seen.size >= 10000) this.seen.clear()
       this.seen.add(event.id)
       try {
-        if (await this.receive(event, tag, key, encKey)) downloads++
+        if (await this.receive(event, tag, key)) downloads++
       } catch (error) {
         this.seen.delete(event.id)
         clean = false
@@ -246,6 +267,24 @@ export class Mailbox {
     // is read, ask for the same range again.
     if (clean && !paused) link.since = Math.max(link.since, Math.floor(now / 1000) - 600)
     return { clean, read, paused, sent: accepted.size > 0 }
+  }
+
+  /**
+   * Admin changes only reach relays once each, and are dropped after a week.
+   * Leave them again now and then, so someone away for longer, or new here,
+   * still finds out who is in the chat and what its key is. Anyone can: they are
+   * signed, and only this chat can read them. Seeing them there counts as done.
+   */
+  private async passOn(topic: string, key: Uint8Array, now: number) {
+    const room = this.engine.getRoom()
+    if ((!room.changed && !this.old) || (room.noticed?.[topic] ?? 0) + noticeEvery > now) return
+    for (const e of await this.engine.adminEvents()) {
+      const id = 'admin ' + e.id
+      if (this.posts.has(id)) continue
+      const packet: MailPacket = { v: 1, until: now + week, event: e.sealed! }
+      this.posts.set(id, { content: toB64u(await pack(packet, key)), until: packet.until, waiting: new Set(relays), queued: false, refused: 0,
+        accepted: () => this.engine.markNoticed(topic, now) })
+    }
   }
 
   /** Tell the room where to notify us, or that we've stopped. */
@@ -305,7 +344,7 @@ export class Mailbox {
       } }
   }
 
-  private async receive(e: RelayEvent, tag: string, key: Uint8Array, encKey: CryptoKey) {
+  private async receive(e: RelayEvent, tag: string, key: Uint8Array) {
     if (e.kind !== mailKind || e.tags[0]?.[0] !== 't' || e.tags[0][1] !== tag ||
         e.tags[1]?.[0] !== 'expiration' || Number(e.tags[1][1]) * 1000 <= Date.now() || !await verifyRelay(e)) return
     const packet = await unpack(fromB64u(e.content), key)
@@ -316,6 +355,7 @@ export class Mailbox {
           active.ts <= Date.now() + LIMITS.futureSkewMs && verifyClaim(this.engine.roomId, active)) this.hooks.moved?.(active.ts)
       return
     }
+    if (this.old && !isMailPacket(packet)) return
     if (isPushPacket(packet)) {
       const { push } = packet
       if (push.from !== this.self && push.ts <= Date.now() + LIMITS.futureSkewMs && verifyNotice(this.engine.roomId, push))
@@ -325,10 +365,20 @@ export class Mailbox {
     if (!isMailPacket(packet) || seconds(packet.until) !== e.tags[1][1] || packet.until <= Date.now()) return
     const { event, file } = packet
     const room = this.engine.getRoom()
-    const opened = await openEvent(event, encKey, room.id)
-    if (!opened.ok || (opened.inner.from === this.self && !this.engine.recovering)) return
+    const opened = await this.engine.open(event)
+    if (!opened.ok) return
+    if (opened.inner.type === 'admin') {
+      const body = opened.inner.body as AdminBody
+      const topic = await roomIdFromSecret(this.old ?? room.secret)
+      if (this.old ? body.op === 'key' && body.base === topic : packet.until > opened.inner.ts + week)
+        await this.engine.markNoticed(topic, Math.min(packet.until - week, Date.now()))
+    }
+    // Someone removed can still write at the old address.
+    if (this.old && this.engine.isBarred(opened.inner.from)) return
+    if (opened.inner.from === this.self && !this.engine.recovering) return
     const inner = opened.inner
-    if (inner.ts > Date.now() + LIMITS.futureSkewMs || packet.until > Math.min(inner.exp ?? Infinity, inner.ts + week) || inner.type === 'part') return
+    if (inner.ts > Date.now() + LIMITS.futureSkewMs || (inner.type !== 'admin' &&
+        packet.until > Math.min(inner.exp ?? Infinity, inner.ts + week)) || inner.type === 'part') return
     this.cancel.signal.throwIfAborted()
     if (inner.from === this.self) await this.engine.noteOwn(inner.seq, inner.lamport)
     if (inner.type === 'snap') {

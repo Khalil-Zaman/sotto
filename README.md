@@ -154,6 +154,12 @@ To find each other, devices post encrypted connection offers through public
 read the offers. Once connected, devices talk directly and swap summaries of
 which messages each holds, so anything missing flows across. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## Admins
+
+Whoever makes a chat is its admin. In **Chat details**, tap someone to make them an admin too or remove them
+from the chat. **Lock chat** turns off every invite link. **Add people** lists people from your other chats, who
+are asked if they want to join, with no link needed. While a chat is locked, only admins can add people.
+
 ## Receive messages after the sender leaves
 
 Direct delivery works by default. Two devices must overlap for WebRTC to transfer data, though another

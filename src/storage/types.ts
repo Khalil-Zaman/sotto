@@ -68,8 +68,24 @@ export interface RoomRecord {
   /** Members this device stopped waiting for, with the time it did. Never shared. */
   inactive?: Record<string, number>
   id: string
-  /** the room secret from the invite fragment (base64url) */
+  /** The chat's current key (base64url). The first one also gives the chat its id. */
   secret: string
+  /** Earlier keys, oldest first: what was written under them is still there to read. */
+  keys?: string[]
+  /** Names the key we joined with, when that wasn't the first one. */
+  start?: string
+  /** Who made this chat, so whose word everything an admin does goes back to. Settled once. */
+  creator?: string
+  /** Clock at which we were let in, or let back in, before the history that says so arrived. */
+  back?: number
+  /** Removed, or left behind by a key change, at this time. Nothing more is sent or fetched. */
+  out?: number
+  /** When this device last changed keys here. The old address is still checked for a while. */
+  changed?: number
+  /** Removed people, for the service worker. */
+  barred?: string[]
+  /** When each key's address was last seen to hold the admin changes people coming back need. */
+  noticed?: Record<string, number>
   createdAt: number
   /** last local activity, for sorting the conversation list */
   lastActivity: number
@@ -117,6 +133,8 @@ export interface StoredEvent {
   type: EventType
   receivedAt: number
   exp?: number
+  /** Names the key it was written under, if not the chat's first. */
+  k?: string
   sealed?: SealedEvent
   inner?: InnerEvent
   gone?: true

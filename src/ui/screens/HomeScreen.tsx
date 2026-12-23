@@ -1,9 +1,9 @@
 import { provider } from '../../app/mailConfig'
 import { useState } from 'react'
-import type { RoomView } from '../../messaging/view'
+import { personIn, type RoomView } from '../../messaging/view'
 import { displayMove } from '../../messaging/cards'
 import { alerts } from '../alerts'
-import { useSnapshot } from '../context'
+import { useController, useSnapshot } from '../context'
 import { formatListTime } from '../format'
 import { summary, useImports } from '../imports'
 import type { ImportedChat } from '../../storage/imports'
@@ -36,6 +36,7 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
       </TopBar>
 
       <main className="pl-safe pr-safe flex-1 overflow-y-auto" aria-label="Conversations">
+        {!embedded && <Asks />}
         {snap.rooms.length === 0 ? (
           <><EmptyState onCreate={() => setNewOpen(true)} /><ImportedList chats={imports} /></>
         ) : (
@@ -81,6 +82,27 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
   )
 }
 
+/** Someone we know wants to add us to a chat. Joining connects us to the people in it, so ask first. */
+function Asks() {
+  const controller = useController()
+  const { asks } = useSnapshot()
+  const [busy, setBusy] = useState(false)
+  return asks.map(ask => (
+    <section key={ask.id} aria-label="Chat invitation" className="m-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-900/5 dark:bg-ink-800 dark:ring-white/5">
+      <p className="mb-3 text-[15px] text-slate-800 dark:text-slate-100">
+        <strong>{ask.from}</strong> wants to add you to {ask.title ? <strong>{ask.title}</strong> : 'another chat'}.
+      </p>
+      <div className="flex gap-2">
+        <Button variant="secondary" className="flex-1" disabled={busy} onClick={() => void controller.answer(ask.id, false)}>Not now</Button>
+        <Button className="flex-1" disabled={busy} onClick={() => {
+          setBusy(true)
+          void controller.answer(ask.id, true).then(roomId => { if (roomId) navigate({ name: 'chat', roomId }) }).finally(() => setBusy(false))
+        }}>Join</Button>
+      </div>
+    </section>
+  ))
+}
+
 function ImportedList({ chats }: { chats: ImportedChat[] }) {
   if (!chats.length) return null
   return (
@@ -121,7 +143,8 @@ function ConversationRow({ room, pending }: { room: RoomView; pending: number })
   const anyOnline = others.some((m) => m.online)
   const last = room.last
   const waiting = alerts(room)
-  const lastSender = last && !last.mine ? room.members.find((m) => m.pub === last.from) : undefined
+  const quiet = room.out ? 'You’re no longer in this chat' : 'No messages yet. Share the invite link.'
+  const lastSender = last && !last.mine ? personIn(room, last.from) : undefined
   return (
     <li>
       <button
@@ -155,7 +178,7 @@ function ConversationRow({ room, pending }: { room: RoomView; pending: number })
               <span className="truncate">
                 {last
                   ? `${last.mine ? 'You: ' : lastSender && others.length > 1 ? lastSender.name + ': ' : ''}${displayMove(last.text)}`
-                  : 'No messages yet. Share the invite link.'}
+                  : quiet}
               </span>
             </span>
             {waiting.games > 0 && <span className="shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">🎮 {waiting.turns ? 'Your turn' : 'New game'}</span>}

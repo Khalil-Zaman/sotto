@@ -22,8 +22,19 @@ than a public issue. Include steps to reproduce and the commit you tested.
 ## Known limitations (by design in v0)
 
 - **The invite link is the membership.** Anyone who gets the link, even years later, can join and
-  read the **entire history** that any member still holds. Links can't be revoked and members can't
-  be removed. To exclude someone, start a new chat.
+  read the **entire history** that any member still holds, until an admin removes someone or locks the
+  chat. That replaces the room's key, so links sent before it stop working.
+- **Removing someone only affects what comes next.** They keep everything they already have, and anyone
+  still in the chat can pass on messages or a new link. A modified app can ignore being removed, but it
+  has no key for anything written afterwards. Until a member's phone has heard of the change, it still
+  writes under the old key, which the removed person can read. In an unlocked chat they can come back if
+  someone gives them a new link. Lock the chat to prevent that.
+- **A lock is enforced by members' apps.** While locked, only people an admin let in can write. Someone in
+  the chat could still leak its key, and whoever got it could read along unseen.
+- **Admins are trusted.** Any admin can remove or add others, except the person who made the chat. Someone
+  who stops being an admin could, with a modified app, backdate an admin change to when they still were.
+- **Chats made before there were admins** treat the author of the earliest message each device holds as the
+  creator, and settle that the first time the updated app opens them.
 - **No forward secrecy or post-compromise security.** One static key per room. If a member's device
   or the link is compromised, all past and future messages in that room are exposed. A
   Signal/MLS-style ratchet is on the roadmap.
@@ -124,6 +135,7 @@ Deployment headers allow self-origin capture and restrict audio and video playba
 | Message encryption | AES-256-GCM, 96-bit random nonce | WebCrypto |
 | Key derivation | HKDF-SHA256 with domain-separated labels | WebCrypto |
 | Direct snaps and private receipts | X25519 (ephemeral × rotating inbox) + HKDF-SHA256 + AES-256-GCM | `@noble/curves`, WebCrypto |
+| New room keys and direct invitations | X25519 (ephemeral × identity key converted from Ed25519) + HKDF-SHA256 + AES-256-GCM. Not forward secret, so people can open them after weeks away | `@noble/curves`, WebCrypto |
 | Hashing / IDs | SHA-256 | WebCrypto |
 | Randomness | `crypto.getRandomValues` | browser CSPRNG |
 | Signalling encryption | AES-GCM, PBKDF2-SHA256 (600k iterations) from our derived password | Trystero |
@@ -170,8 +182,8 @@ The message inside is still sealed with the room key and signed, and the service
 before showing it. Its sender name and room title come from the sender's app, like a display name.
 
 Message text appears on the lock screen unless the phone is set to hide it. Members, including someone
-who has left, can keep sending notifications to an address they hold. Those that don't match a chat on
-the device show only "New activity". Turning notifications off ends the address. A member of two of
+who has left or was removed, can keep sending notifications to an address they hold. Those that don't match
+a chat on the device, or come from someone removed from it, show only "New activity". Turning notifications off ends the address. A member of two of
 your rooms can already recognise your key, and the shared address links them too.
 
 The forwarder accepts requests only from the app's origin and only for fixed push hosts. The origin

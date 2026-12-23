@@ -1,7 +1,7 @@
 import { INBOX_KEEP_MS } from '../crypto/direct'
 import { identityFromSecret } from '../crypto/identity'
-import { deriveRoomKeys } from '../crypto/room'
-import { openEvent } from '../crypto/seal'
+import { deriveRoomKeys, type RoomKeys } from '../crypto/room'
+import { openEvent, type OpenResult } from '../crypto/seal'
 import { decryptTransfer, encryptTransfer, type Receiver } from '../crypto/transfer'
 import { isChatTransfer } from '../protocol/schema'
 import type { ChatTransfer } from '../storage/types'
@@ -28,11 +28,12 @@ export async function readTransfer(file: Blob, receiver: Receiver, now = Date.no
   const rooms = new Map(data.rooms.map(r => [r.id, r]))
   const clocks = new Map(data.clocks.map(c => [c.room, c]))
   if (rooms.size !== data.rooms.length || clocks.size !== data.clocks.length) throw invalid()
-  const keys = new Map<string, CryptoKey>()
+  const keys = new Map<string, RoomKeys[]>()
   for (const room of rooms.values()) {
-    const derived = await deriveRoomKeys(room.secret)
-    if (room.id !== derived.roomId) throw invalid()
-    keys.set(room.id, derived.encKey)
+    const derived = await Promise.all([room.secret, ...(room.keys ?? [])].map(deriveRoomKeys))
+    // Someone who joined after the key changed may never have seen the one that names the chat.
+    if (!derived.some(k => k.roomId === (room.start ?? room.id))) throw invalid()
+    keys.set(room.id, derived)
     const clock = clocks.get(room.id)
     if (!clock || clock.seq !== room.seq || clock.lamport !== room.lamport) throw invalid()
   }
@@ -45,8 +46,15 @@ export async function readTransfer(file: Blob, receiver: Receiver, now = Date.no
     slots.add(slot)
     if (e.gone) continue
     if (!e.sealed || e.id !== e.sealed.id) throw invalid()
-    const result = await openEvent(e.sealed, keys.get(e.room)!, e.room)
-    if (!result.ok) throw invalid()
+    let result: OpenResult | undefined
+    for (const { roomId, encKey } of keys.get(e.room)!) {
+      result = await openEvent(e.sealed, encKey, e.room)
+      if (result.ok) {
+        e.k = roomId === e.room ? undefined : roomId
+        break
+      }
+    }
+    if (!result?.ok) throw invalid()
     const m = result.inner
     if (e.from !== m.from || e.seq !== m.seq || e.lamport !== m.lamport || e.type !== m.type ||
         e.ts !== m.ts || e.exp !== m.exp) throw invalid()

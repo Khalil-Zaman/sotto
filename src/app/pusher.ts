@@ -3,7 +3,7 @@ import { utf8 } from '../crypto/encoding'
 import type { RoomEngine } from '../messaging/engine'
 import { forwardPush } from '../network/push'
 import { notifies } from '../pwa/notice'
-import type { PushNotice, PushPayload, SnapBody } from '../protocol/schema'
+import { addressee, type PushNotice, type PushPayload } from '../protocol/schema'
 import type { StoredEvent } from '../storage/types'
 
 export interface PushInfo { name: string; title?: string; skip: (pub: string) => boolean; calls?: (pub: string, id: string) => boolean }
@@ -44,14 +44,14 @@ export class Pusher {
     const ids = this.batch
     this.batch = new Set()
     const events = (await this.engine.events()).filter(e => ids.has(e.id) && !e.gone && e.inner && e.sealed &&
-      notifies(e.type)).sort((a, b) => b.seq - a.seq)
+      notifies(e.inner)).sort((a, b) => b.seq - a.seq)
     const { skip, calls } = await this.info()
     const online = new Set(this.engine.status().online.map(p => p.pub))
     for (const target of this.engine.getRoom().pushTargets ?? []) {
       if (!target.sub || target.from === this.engine.localDevice.person || skip(target.from)) continue
       // Several at once, such as after being offline, make one buzz for the newest.
       const event = events.find(e => {
-        const to = e.type === 'snap' ? (e.inner!.body as SnapBody).to : undefined
+        const to = addressee(e.inner!)
         return (!to || to === target.from) && (calls?.(target.from, e.id) ?? true)
       })
       if (!event) continue
@@ -75,6 +75,8 @@ export class Pusher {
     const { name, title } = await this.info()
     const payload: PushPayload = { r: this.engine.roomId, n: name, e: event.sealed! }
     if (title) payload.t = title
+    const k = await this.engine.keyFor(target.from)
+    if (k) payload.k = k
     let bytes = utf8(JSON.stringify(payload))
     if (bytes.length > maxPushBytes) {
       delete payload.e

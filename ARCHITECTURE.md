@@ -36,11 +36,54 @@ Each **room** is one random 32-byte secret. Everything else derives from it:
 
 The signalling password and the message key are independent: knowing one doesn't give the other.
 
+A room's secret can be replaced (see [Admins and key changes](#admins-and-key-changes)). The room ID never
+changes: it stays the one derived from the first secret. The value derived from a later secret, its
+*topic*, names that key and is where peers meet over WebRTC.
+
 ## Invite links
 
 `https://host/path/#join=<secret>&n=<inviter name>&t=<title>`. The fragment is never sent in HTTP
 requests or Referer headers. The app reads it once, stores the room, then `history.replaceState`s it
-away. `n` and `t` are display hints only, shown until real data syncs.
+away. `n` and `t` are display hints only, shown until real data syncs. `c` is the public key of whoever
+made the room. Once the room's key has changed, `r` gives the room ID and `l` the room's Lamport clock.
+A link never changes the key of a room this device is still in.
+
+## Admins and key changes
+
+`src/messaging/admin.ts` replays signed `admin` events in the order (lamport, ts, id) and works out who is
+an admin, who is in the room and which key is current. The root of trust is the room's creator, stored
+once in `RoomRecord.creator`: ourselves for a room we made, `c` from an invite, or for rooms older than
+this feature the author of the earliest event. An `admin` event counts only if its author was an admin
+at that point. The creator can't be removed or demoted.
+
+| `op` | Body | Effect |
+| --- | --- | --- |
+| `key` | `base`, `next`, `boxes`, `remove?`, `lock?` | New room secret. `boxes` maps each person who stays to the secret sealed to their identity key. |
+| `prev` | `secret` | First event under a new key: the previous secret, so newcomers can read older history. |
+| `open` | | Unlock |
+| `admin` | `who`, `on` | Make or unmake an admin |
+| `add` | `who`, `name` | Let someone in, including someone removed earlier |
+| `invite` | `who`, `box` | Invitation to a different room, readable only by `who`. Any member can send one. |
+
+- **Sealing.** `box` is an ephemeral X25519 exchange with the recipient's Ed25519 key converted to X25519,
+  HKDF-SHA256 with the room, purpose and recipient bound in, then AES-256-GCM (`src/crypto/box.ts`).
+- **Changing over.** A `key` event is written under the old secret, which everyone has. The author and each
+  recipient then write only under the new one. They stay on the old connection for two seconds to pass the
+  change on, answering summaries with admin events only, then rejoin at the new topic. Someone with no box
+  leaves: their history stays readable and nothing more is sent or fetched.
+- **What counts.** Events by someone who was removed (or, while locked, isn't on the list) are stored but
+  hidden, from their removal on. In an unlocked room, an event written under a key that was made without
+  them means they were given a new link, so they are back.
+- **Two at once.** If two admins change the key from the same `base`, the first in order sets it and both
+  removals stand. If the winning key was also given to someone the other admin removed, that admin's app
+  changes the key again.
+- **People who were away.** For 90 days after a change, each device also watches the mailbox addresses of
+  the last three keys. It collects what people who haven't heard yet still write there (never from someone
+  removed) and leaves the admin events again every two days unless another member already has.
+- **Older versions** don't know the `admin` type and reject it. They stay at the old address and see
+  nothing new until they update, then catch up as above.
+
+`RoomRecord.keys` holds earlier secrets and `StoredEvent.k` the topic of the key an event was written under.
 
 ## People and devices (protocol v3)
 
@@ -120,6 +163,7 @@ under exactly one version. All events use the same clocks, persistence, acknowle
 | snap | Ordered list of 1–96 unique part IDs, validated format, mode, caption and optional target or reply. `enc: 3` marks a format 3 direct payload |
 | opened | Opening receipt: `{target}` in public for room snaps, or `{box}` (a direct payload only the snap's sender can open) for direct snaps |
 | thread | Game root ID, discussion text and optional winning entry ID |
+| admin | See [Admins and key changes](#admins-and-key-changes) |
 
 Photos are redrawn to a canvas, scaled to at most 1080 pixels per side and exported as JPEG.
 Voice and video use MediaRecorder. The sender publishes parts first and the manifest last.
@@ -432,8 +476,9 @@ canonical notice. `sub: null` withdraws it. The newest notice per person wins. O
 parse this packet and skip it, so events, frames and `PROTOCOL_VERSION` are unchanged. Addresses are
 sent again every two days while the app is used.
 
-Once a relay accepts a chat message or snap, the sender builds `{r, n, t?, e?}`: room ID, sender name,
-group title and the sealed event, or no event if it exceeds 3,993 bytes. It is encrypted to the
+Once a relay accepts a chat message or snap, the sender builds `{r, n, t?, e?, k?}`: room ID, sender name,
+group title and the sealed event, or no event if it exceeds 3,993 bytes. Once a room's key has changed, `k`
+is the current secret sealed to the recipient, whose app may have been closed since. It is encrypted to the
 subscription (RFC 8291), authorised with its VAPID key (RFC 8292) and posted to `push-forwarder/`,
 because push services refuse cross-origin requests. Messages queued together make one notification.
 A connected recipient gets four seconds to confirm receipt first. A 404 or 410 forgets the address.

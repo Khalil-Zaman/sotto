@@ -6,8 +6,9 @@ import { LIMITS } from '../../protocol/schema'
 import { useController, useSnapshot } from '../context'
 import { goBack, navigate } from '../router'
 import { Advanced, Avatar, Button, IconButton, Section, Sheet, TopBar } from '../components/common'
-import { BackIcon, ShareIcon, ShieldIcon, TrashIcon } from '../components/icons'
+import { BackIcon, LockIcon, ShareIcon, ShieldIcon, TrashIcon } from '../components/icons'
 import { InviteSheet } from '../components/sheets'
+import { MemberSheet } from '../components/MemberSheet'
 
 export function RoomInfoScreen({ roomId }: { roomId: string }) {
   const snap = useSnapshot()
@@ -19,6 +20,9 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
   const [title, setTitle] = useState('')
   const [editing, setEditing] = useState(false)
   const [inviteOpen, setInviteOpen] = useState(false)
+  const [member, setMember] = useState<string>()
+  const [locking, setLocking] = useState(false)
+  const [lockFailed, setLockFailed] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const pubs = room?.members.map((m) => m.pub).join(',') ?? ''
@@ -56,49 +60,69 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
           <Section title={`Members · ${room.members.length}`}>
             <ul className="divide-y divide-slate-900/5 dark:divide-white/5">
               {room.members.map((m) => (
-                <li key={m.pub} className="flex items-center gap-3 py-3">
-                  <Avatar emoji={m.emoji} color={m.color} size={40} online={m.online} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px] font-medium text-slate-900 dark:text-slate-100">
-                      {m.name}
-                      {m.isSelf && <span className="text-slate-500"> (you)</span>}
+                <li key={m.pub}>
+                  <button type="button" disabled={m.isSelf || room.out} onClick={() => setMember(m.pub)} aria-label={m.isSelf ? undefined : `${m.name}, options`}
+                    className="flex w-full items-center gap-3 py-3 text-left">
+                    <Avatar emoji={m.emoji} color={m.color} size={40} online={m.online} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2 text-[15px] font-medium text-slate-900 dark:text-slate-100">
+                        <span className="truncate">{m.name}</span>
+                        {m.isSelf && <span className="shrink-0 text-slate-500">(you)</span>}
+                      </span>
+                      <span className="block font-mono text-xs tracking-wider text-slate-500" title="Safety code">
+                        {codes[m.pub] ?? '…'}
+                      </span>
+                      {!m.isSelf && notifiable && <span className="block text-xs text-slate-500 dark:text-slate-400">
+                        {notifiable.has(m.pub) ? 'Gets notifications' : 'Notifications off'}
+                      </span>}
+                      {m.nameClash && (
+                        <span className="block text-xs text-amber-700 dark:text-amber-300">
+                          Another member uses this name. Compare safety codes.
+                        </span>
+                      )}
                     </span>
-                    <span className="block font-mono text-xs tracking-wider text-slate-500" title="Safety code">
-                      {codes[m.pub] ?? '…'}
-                    </span>
-                    {!m.isSelf && notifiable && <span className="block text-xs text-slate-500 dark:text-slate-400">
-                      {notifiable.has(m.pub) ? 'Gets notifications' : 'Notifications off'}
-                    </span>}
-                    {m.nameClash && (
-                      <span className="block text-xs text-amber-700 dark:text-amber-300">
-                        Another member uses this name. Compare safety codes.
+                    {m.admin && <span className="shrink-0 rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-800 dark:bg-brand-800/40 dark:text-brand-100">Admin</span>}
+                    {!m.isSelf && (
+                      <span className={`shrink-0 text-xs ${m.online ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                        {m.online ? 'online' : m.inactive ? 'inactive' : 'offline'}
                       </span>
                     )}
-                  </span>
-                  {!m.isSelf && !m.online && (
-                    <button type="button" aria-label={`${m.inactive ? 'Include' : 'Mark inactive'}: ${m.name}`}
-                      className="min-h-11 shrink-0 px-1 text-xs font-semibold text-brand-700 dark:text-brand-500"
-                      onClick={() => void engine?.setInactive(m.pub, !m.inactive)}>
-                      {m.inactive ? 'Include' : 'Mark inactive'}
-                    </button>
-                  )}
-                  {!m.isSelf && (
-                    <span className={`text-xs ${m.online ? 'text-emerald-600' : 'text-slate-400'}`}>
-                      {m.online ? 'online' : m.inactive ? 'inactive' : 'offline'}
-                    </span>
-                  )}
+                  </button>
+                </li>
+              ))}
+              {room.invited.map(p => (
+                <li key={p.pub} className="flex items-center gap-3 py-3 text-[15px] text-slate-600 dark:text-slate-300">
+                  <Avatar emoji="✉️" color="#64748b" size={40} />
+                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                  <span className="shrink-0 text-xs">Asked to join</span>
                 </li>
               ))}
             </ul>
-            {room.members.some(m => !m.isSelf && !m.online) && <p className="border-t border-slate-900/5 py-3 text-xs text-slate-500 dark:border-white/5 dark:text-slate-400">
+            {room.members.some(m => m.inactive) && <p className="border-t border-slate-900/5 py-3 text-xs text-slate-500 dark:border-white/5 dark:text-slate-400">
               Delivered and Read don’t wait for inactive members. They can still open this chat, and count again if they return.
             </p>}
-            <div className="border-t border-slate-900/5 py-2 dark:border-white/5">
+            {!room.out && (!room.locked || room.admin) && <div className="border-t border-slate-900/5 py-2 dark:border-white/5">
               <Button variant="ghost" className="w-full" onClick={() => setInviteOpen(true)}>
-                <ShareIcon size={18} /> Invite people
+                <ShareIcon size={18} /> Add people
               </Button>
-            </div>
+            </div>}
           </Section>
+
+          {!room.out && (room.admin || room.locked) && <Section title="Who can join">
+            <div className="flex items-center gap-3 py-3 text-sm text-slate-600 dark:text-slate-300">
+              <LockIcon size={20} className="shrink-0" />
+              <p className="flex-1">{room.locked ? 'Locked. Only admins can add people.' : 'Anyone with the invite link.'}</p>
+              {room.admin && <Button variant="secondary" disabled={locking} onClick={() => {
+                setLocking(true)
+                setLockFailed(false)
+                void engine?.setLocked(!room.locked).catch(() => setLockFailed(true)).finally(() => setLocking(false))
+              }}>{room.locked ? 'Unlock' : 'Lock chat'}</Button>}
+            </div>
+            {room.admin && !room.locked && <p className="pb-3 text-xs text-slate-500 dark:text-slate-400">
+              Locking turns off every invite link, including ones already sent. Everyone here stays.
+            </p>}
+            {lockFailed && <p role="alert" className="pb-3 text-sm text-red-600">That didn’t work. Please try again.</p>}
+          </Section>}
 
           <Section title="Chat name">
             {editing ? (
@@ -122,6 +146,7 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
             ) : (
               <button
                 type="button"
+                disabled={room.out}
                 className="flex min-h-12 w-full items-center justify-between py-2 text-left"
                 onClick={() => {
                   setTitle(room.hasExplicitTitle ? room.title : '')
@@ -129,13 +154,13 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
                 }}
               >
                 <span className="text-[16px] font-medium text-slate-900 dark:text-white">{room.title}</span>
-                <span className="text-sm font-semibold text-brand-700 dark:text-brand-500">Rename</span>
+                {!room.out && <span className="text-sm font-semibold text-brand-700 dark:text-brand-500">Rename</span>}
               </button>
             )}
           </Section>
 
           <Advanced>
-          {provider && <Section title="Offline delivery">
+          {provider && !room.out && <Section title="Offline delivery">
             <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
               <p>{controller.offlineDelivery(roomId)
                 ? 'Messages reach people even when you’re not online together. Encrypted copies wait on outside relays for up to 7 days.'
@@ -152,7 +177,7 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
               }}>{controller.offlineDelivery(roomId) ? 'Turn off for this chat' : 'Turn on for this chat'}</Button>
             </div>
           </Section>}
-          {compatibility && room.members.length > 1 && (
+          {compatibility && !room.out && room.members.length > 1 && (
             <Section title="Device compatibility">
               <div className="space-y-2 py-3 text-sm text-slate-600 dark:text-slate-300">
                 {compatibility.compatible ? <p>Everyone in this chat has confirmed support for device identities.</p> : <>
@@ -180,7 +205,8 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
                 </p>
                 <p>
                   Everyone with the invite link can read this chat, including messages sent before they joined.
-                  Members can't be removed. To exclude someone, start a new chat.
+                  When an admin removes someone or locks the chat, it gets a new key: old links stop working, and
+                  whoever was removed can’t read anything new. They keep what they already have.
                 </p>
               </div>
             </div>
@@ -194,13 +220,19 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
         </div>
       </main>
 
+      <MemberSheet room={room} pub={member} onClose={() => setMember(undefined)} />
       <InviteSheet roomId={roomId} open={inviteOpen} onClose={() => setInviteOpen(false)} />
       <Sheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete chat?">
         <p className="mb-5 text-[15px] text-slate-600 dark:text-slate-300">
           This removes the chat and its history from this device and stops relaying its messages. Other members
           keep their copies. This device keeps the chat ID, your public key and two counters so you can
-          rejoin safely. The invite link lets you sync history again from other members.
+          rejoin safely. {room.out ? '' : 'The current invite link lets you sync history again from other members.'}
         </p>
+        {room.admin && !room.out && room.members.length > 2 && room.members.filter(m => m.admin).length === 1 && (
+          <p className="mb-5 text-[15px] font-medium text-slate-800 dark:text-slate-100">
+            You’re the only admin. Make someone else an admin first, or nobody will be able to remove people or unlock this chat.
+          </p>
+        )}
         <div className="flex gap-2">
           <Button variant="secondary" className="flex-1" onClick={() => setConfirmDelete(false)}>
             Cancel
