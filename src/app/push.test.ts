@@ -165,7 +165,8 @@ it('shares an address through the relay, sends one buzz per batch, and stops whe
 it('sending and leaving straight away still uploads and buzzes, once', async () => {
   const join = await pair()
   const { sub } = await subscription()
-  await join('Bob', new MemoryHub(), { push: () => sub })
+  const bob = await join('Bob', new MemoryHub(), { push: () => sub })
+  await until(() => !!bob.engine.getRoom().pushSent) // or Alice may look too early, and not again for 30 seconds
   let pusher: Pusher | undefined
   const alice = await join('Alice', new MemoryHub(), { queued: (id: string) => pusher!.queued(id) })
   pusher = new Pusher(alice.engine, 'https://f.example', 'https://app.example', info, timing)

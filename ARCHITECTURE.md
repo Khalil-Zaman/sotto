@@ -320,7 +320,7 @@ move before them, so `choosePiece` and the dice are game rules, and changing the
 
 `callsFor` in `messaging/calls.ts` decides who is notified. Everyone playing hears about joins, the start and each
 finished turn, and the whole chat hears about a new game or how it ended. A guess notifies whoever drew. The drawer's
-answer, or the right guess, notifies everyone who guessed.
+answer, or the right guess, notifies everyone who guessed. A message in a game's chat notifies the other players.
 
 A browser can drop its push address without telling anyone. The app checks on every return to the foreground, and
 announces a new one to its chats.

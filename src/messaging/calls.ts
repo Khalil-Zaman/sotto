@@ -22,6 +22,8 @@ export function callsFor(room: Pick<RoomView, 'byMessage' | 'gameLog' | 'notes' 
   for (const [root, notes] of room.notes) {
     const note = notes.find(n => n.id === id)
     if (!note) continue
+    const game = room.byMessage.get(root)
+    if (game) return note.from !== pub && game.players.includes(pub)
     // A guess or comment is for whoever posted it. Their answer, or the end of the game, is for everyone who took part.
     const snap = room.snaps.find(x => x.id === root)
     return !!snap && (snap.from === pub ||

@@ -53,6 +53,12 @@ it('tells everyone at the table about joins, the deal and finished turns', () =>
   expect(told(room(log), 'discard', all.filter(p => p !== mover))).toEqual([a, b, c].filter(p => p !== mover))
 })
 
+it('tells the other players about a message in the game chat', () => {
+  const log = [say('0', 'a', invitation('crosses')), say('1', 'a', '🎲 X at A1', '0'), say('2', 'b', '🎲 O at B2', '1')]
+  const r = room(log, { notes: new Map([['0', [{ id: 'n', from: 'a', text: 'Good luck' }]]]) })
+  expect(told(r, 'n', ['a', 'b', 'c'])).toEqual(['b'])
+})
+
 it('tells the drawer about guesses, and everyone who guessed how it ended', () => {
   const snap = { id: 's', from: 'a', mode: 'draw', caption: 'old style' }
   const guess = { id: 'n1', from: 'b', text: 'Cat' }
