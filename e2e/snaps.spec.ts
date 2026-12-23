@@ -433,3 +433,57 @@ test('a drawing can be undone, rubbed out and cleared, and a photo under it stay
   expect(await look()).toEqual(photo)
   await a.context.close()
 })
+
+test('swiping a message or photo to the right replies to it', async ({ browser }) => {
+  test.skip(test.info().project.name !== 'phone', 'needs a touch screen')
+  const a = await person(browser, 'Alice')
+  const b = await person(browser, 'Bob')
+  await openInvite(b, await createChat(a.page))
+  await send(a.page, 'Pizza or curry?')
+  await button(a.page, 'Create snap').click()
+  await upload(a.page)
+  await button(a.page, 'Send to everyone').click()
+  const p = b.page
+  const text = p.getByTestId('message').filter({ hasText: 'Pizza or curry?' })
+  const photo = p.getByTestId('snap')
+  await expect(photo.getByAltText('Photo in chat')).toBeVisible()
+  const cdp = await b.context.newCDPSession(p)
+  const swipe = async (on: typeof text, dx: number, dy = 0, lift = true) => {
+    const box = (await on.getByRole('button').first().boundingBox())!
+    const [x, y] = [box.x + 30, box.y + box.height / 2]
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: [number, number]) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] })
+    await touch('touchStart', [x, y])
+    for (let i = 1; i <= 8; i++) await touch('touchMove', [x + dx * i / 8, y + dy * i / 8])
+    if (lift) await touch('touchEnd')
+  }
+  const replying = button(p, 'Cancel reply')
+  await swipe(text, 40) // not far enough
+  await swipe(text, -120)
+  await swipe(text, 60, 120) // a scroll
+  await p.waitForTimeout(300)
+  await expect(replying).toHaveCount(0)
+  await expect(p.getByRole('dialog')).toHaveCount(0)
+
+  await swipe(text, 110, 5, false)
+  await p.screenshot({ path: test.info().outputPath('swipe.png') })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await expect(replying).toBeVisible()
+  await expect(p.getByRole('dialog')).toHaveCount(0) // the menu stays shut
+  await expect(p.getByRole('textbox', { name: 'Message' })).toBeFocused()
+  await expect(p.getByRole('log')).toHaveJSProperty('scrollLeft', 0)
+  await send(p, 'Curry')
+  const answer = a.page.getByTestId('message').filter({ hasText: 'Curry' }).last()
+  await expect(answer).toContainText('Pizza or curry?')
+  await expect(replying).toHaveCount(0)
+
+  await swipe(photo, 110)
+  await expect(replying).toBeVisible()
+  await send(p, 'Lovely')
+  for (const page of [a.page, p]) await expect(page.getByTestId('message').filter({ hasText: 'Lovely' })).toContainText('📷 Photo')
+  await p.screenshot({ path: test.info().outputPath('replied.png') })
+  await text.getByRole('button').first().tap() // tapping still opens the menu
+  await expect(button(p, 'Copy text')).toBeVisible()
+  await a.context.close()
+  await b.context.close()
+})

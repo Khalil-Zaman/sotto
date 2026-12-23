@@ -2,15 +2,24 @@ import { useEffect, useMemo, useState } from 'react'
 import { bufferSource } from '../../crypto/encoding'
 import { challenge, decodeMedia, limited, mediaLabel, type Snap } from '../../messaging/media'
 import { formatTime } from '../format'
+import { SwipeReply } from './SwipeReply'
 
 /** Shown in the chat like any photo, so nobody has to open it to see it. */
 export const inline = (s: Snap) => !s.to && (s.mode === 'keep' || s.mode === 'day') && s.mime.startsWith('image')
 
+/** Anyone in the chat can still see it, so it can be quoted. */
+export const quotable = (s: Snap) => !s.to && (s.mode === 'keep' || s.mode === 'day')
+export const snapQuote = (s: Snap) => {
+  const label = mediaLabel(s)
+  return `${label === 'Video' ? '🎥' : label === 'Voice note' ? '🎙️' : '📷'} ${s.caption || label}`
+}
+
 const extra: Partial<Record<Snap['mode'], string>> = { once: ' · view once', ten: ' · 10 seconds', story: ' · story' }
 
 /** A photo, video, voice note or creative game in its place in the conversation. */
-export function SnapCard({ snap: s, self, name, showName, over, replies = 0, open, onReact }: {
+export function SnapCard({ snap: s, self, name, showName, over, replies = 0, open, onReply, onReact }: {
   snap: Snap; self: string; name: (pub: string) => string; showName: boolean; over: boolean; replies?: number; open: () => void
+  onReply?: () => void
   onReact: (emoji: string, on: boolean) => void
 }) {
   const mine = s.from === self
@@ -25,7 +34,7 @@ export function SnapCard({ snap: s, self, name, showName, over, replies = 0, ope
     (label === 'Voice note' ? 'Tap to listen' : 'Tap to view') + (extra[s.mode] ?? '')
   const src = useThumbnail(s)
   return (
-    <div className={`mb-2 flex flex-col ${mine ? 'items-end' : 'items-start'}`} data-testid="snap">
+    <SwipeReply className={`mb-2 flex flex-col ${mine ? 'items-end' : 'items-start'}`} data-testid="snap" onReply={onReply}>
       <button type="button" disabled={gone} onClick={open}
         aria-label={`${name(s.from)}${s.to ? ' → ' + name(s.to) : ''} · ${label}${src ? '' : ' · ' + detail}`}
         className={`max-w-[85%] rounded-2xl text-left shadow-sm transition active:brightness-95 sm:max-w-[70%] ${src ? 'p-1' : 'px-3 py-2'} ${
@@ -48,7 +57,7 @@ export function SnapCard({ snap: s, self, name, showName, over, replies = 0, ope
         )}
       </button>
       <Reactions list={s.reactions} react={onReact} />
-    </div>
+    </SwipeReply>
   )
 }
 

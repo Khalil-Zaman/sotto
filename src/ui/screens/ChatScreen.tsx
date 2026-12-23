@@ -4,11 +4,13 @@ import { snapOver } from '../../messaging/drawing'
 import { NotificationPrompt } from '../components/Notifications'
 import { EmojiPicker } from '../components/EmojiPicker'
 import { alerts } from '../alerts'
-import { Reactions, SnapCard } from '../components/SnapCard'
+import { quotable, Reactions, SnapCard, snapQuote } from '../components/SnapCard'
+import { SwipeReply } from '../components/SwipeReply'
 import { botName } from '../../messaging/ludo'
 import { displayMove } from '../../messaging/cards'
 import { gameStatus, type RoomGame } from '../../messaging/games'
 import type { EngineStatus } from '../../messaging/engine'
+import type { Snap } from '../../messaging/media'
 import type { MemberView, MessageView, RoomView } from '../../messaging/view'
 import { LIMITS } from '../../protocol/schema'
 import { useController, useSnapshot } from '../context'
@@ -34,6 +36,9 @@ const Games = lazy(() => import('../components/Games').then(m => ({ default: m.G
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 
+/** What a reply is to. */
+type Quote = Pick<MessageView, 'id' | 'from' | 'mine' | 'text'>
+
 export function ChatScreen({ roomId }: { roomId: string }) {
   const snap = useSnapshot()
   const controller = useController()
@@ -41,7 +46,11 @@ export function ChatScreen({ roomId }: { roomId: string }) {
   const status = snap.status[roomId]
   const [inviteOpen, setInviteOpen] = useState(() => hasInviteRequest(roomId))
   useEffect(() => () => clearInviteRequest(roomId), [roomId]) // on leaving, so a reload keeps it
-  const [replyTo, setReplyTo] = useState<MessageView | null>(null)
+  const [replyTo, setReplyTo] = useState<Quote | null>(null)
+  const reply = (m: Quote) => {
+    setReplyTo(m)
+    document.getElementById('composer-input')?.focus()
+  }
   const [selected, setSelected] = useState<MessageView | null>(null)
   const [infoFor, setInfoFor] = useState<MessageView | null>(null)
 
@@ -167,6 +176,7 @@ export function ChatScreen({ roomId }: { roomId: string }) {
           if (round) setGame(round.id)
           else setSelected(m)
         }}
+        onReply={reply}
         onReact={(m, emoji, on) => void engine.react(m.id, emoji, on)}
         empty={<EmptyChat room={room} status={status} onInvite={() => setInviteOpen(true)} />}
       />
@@ -193,9 +203,8 @@ export function ChatScreen({ roomId }: { roomId: string }) {
         message={selected}
         onClose={() => setSelected(null)}
         onReply={(m) => {
-          setReplyTo(m)
           setSelected(null)
-          document.getElementById('composer-input')?.focus()
+          reply(m)
         }}
         onReact={(m, emoji) => {
           const already = m.reactions.find((r) => r.emoji === emoji)?.mine ?? false
@@ -272,6 +281,7 @@ function MessageList({
   onSnap,
   room,
   membersByPub,
+  onReply,
   onSelect,
   onReact,
   empty,
@@ -280,6 +290,7 @@ function MessageList({
   gameMessages: Map<string, RoomGame>
   onSnap: (id: string) => void
   membersByPub: Map<string, MemberView>
+  onReply: (m: Quote) => void
   onSelect: (m: MessageView) => void
   onReact: (m: { id: string }, emoji: string, on: boolean) => void
   empty: React.ReactNode
@@ -317,7 +328,7 @@ function MessageList({
     <div
       ref={scroller}
       onScroll={onScroll}
-      className="chat-wallpaper pl-safe pr-safe flex flex-1 flex-col overflow-y-auto overscroll-contain"
+      className="chat-wallpaper pl-safe pr-safe flex flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain"
       role="log"
       aria-label="Messages"
     >
@@ -346,6 +357,7 @@ function MessageList({
                 )}
                 {'parts' in m ? (
                   <SnapCard snap={m} self={selfPub} name={nameOf} showName={isGroup && firstOfRun} over={snapOver(m, room.notes.get(m.id))}
+                    onReply={quotable(m) ? () => onReply({ id: m.id, from: m.from, mine: m.from === selfPub, text: snapQuote(m) }) : undefined}
                     replies={m.mode === 'hunt' ? room.snaps.filter(x => x.replyTo === m.id && x.from !== m.from).length : room.notes.get(m.id)?.filter(n => n.from !== m.from).length}
                     open={() => onSnap(m.id)} onReact={(emoji, on) => onReact(m, emoji, on)} />
                 ) : <Bubble
@@ -355,6 +367,8 @@ function MessageList({
                   showName={isGroup && !m.mine && firstOfRun}
                   tail={lastOfRun}
                   membersByPub={membersByPub}
+                  quotedSnap={m.replyTo && !m.replyTo.from ? room.snaps.find(s => s.id === m.replyTo!.id && quotable(s)) : undefined}
+                  onReply={onReply}
                   onSelect={onSelect}
                   onReact={onReact}
                 />}
@@ -374,10 +388,14 @@ function Bubble({
   showName,
   tail,
   membersByPub,
+  quotedSnap,
+  onReply,
   onSelect,
   onReact,
 }: {
   m: MessageView
+  quotedSnap?: Snap
+  onReply: (m: Quote) => void
   game?: RoomGame
   sender: MemberView | undefined
   showName: boolean
@@ -387,10 +405,11 @@ function Bubble({
   onReact: (m: { id: string }, emoji: string, on: boolean) => void
 }) {
   const press = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const quoted = game ? undefined : m.replyTo
+  const quoted = game ? undefined : quotedSnap ? { from: quotedSnap.from, text: snapQuote(quotedSnap) } : m.replyTo
   const quotedSender = quoted?.from ? membersByPub.get(quoted.from) : undefined
   return (
-    <div className={`flex ${m.mine ? 'justify-end' : 'justify-start'} ${tail ? 'mb-2' : 'mb-0.5'}`} data-testid="message">
+    <SwipeReply className={`flex ${m.mine ? 'justify-end' : 'justify-start'} ${tail ? 'mb-2' : 'mb-0.5'}`} data-testid="message"
+      onReply={game ? undefined : () => onReply(m)}>
       <div className={`flex max-w-[85%] flex-col sm:max-w-[70%] ${m.mine ? 'items-end' : 'items-start'}`}>
         <button
           type="button"
@@ -457,7 +476,7 @@ function Bubble({
         </button>
         <Reactions list={m.reactions} react={(emoji, on) => onReact(m, emoji, on)} />
       </div>
-    </div>
+    </SwipeReply>
   )
 }
 
@@ -492,7 +511,7 @@ function Composer({
 }: {
   disabled: boolean
   roomId: string
-  replyTo: MessageView | null
+  replyTo: Quote | null
   membersByPub: Map<string, MemberView>
   onCamera: () => void
   onCancelReply: () => void
