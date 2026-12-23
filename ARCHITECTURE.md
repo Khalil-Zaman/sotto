@@ -318,8 +318,12 @@ seed and *n*, so nobody can choose or reroll it, though a modified app could loo
 names how many seats the computer takes. Computer turns aren't messages: every device works them out as part of the
 move before them, so `choosePiece` and the dice are game rules, and changing them would change games in progress.
 
-A move only notifies the member whose turn comes next, or everyone when it ends the game (`callsFor` in
-`messaging/games.ts`).
+`callsFor` in `messaging/calls.ts` decides who is notified. Everyone playing hears about joins, the start and each
+finished turn, and the whole chat hears about a new game or how it ended. A guess notifies whoever drew. The drawer's
+answer, or the right guess, notifies everyone who guessed.
+
+A browser can drop its push address without telling anyone. The app checks on every return to the foreground, and
+announces a new one to its chats.
 
 ### Imported chats
 
