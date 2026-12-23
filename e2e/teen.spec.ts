@@ -85,6 +85,7 @@ test('plays Teen Do Paanch against the computer, and keeps the score until tappe
   await page.goto('./#/solo/teen')
   const cards = page.locator('.st-card[data-zone=hand]')
   await expect(page.getByLabel(/^Trumps: /)).toBeVisible()
+  expect(await page.getByRole('main').evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
   for (let left = 10; left > 0; left--) {
     await expect(cards).toHaveCount(left)
     await cards.and(page.locator('.st-can')).first().click({ timeout: 15_000, delay: 20 })
