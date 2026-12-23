@@ -68,8 +68,12 @@ test('takes a chat shared from WhatsApp on Android', async ({ page, context, bas
   await page.close()
   // Android opens the app by posting a form from outside it, as this blank page does.
   const app = await context.newPage()
-  await app.setContent(`<form method="post" enctype="multipart/form-data" action="${baseURL}${action}"><input type="file" name="${params.files[0]!.name}"><button>Share</button></form>`)
-  await app.locator('input').setInputFiles({ name: 'WhatsApp Chat with Sara.txt', mimeType: 'text/plain', buffer: Buffer.from(lines.join('\n')) })
+  await app.setContent(`<form method="post" enctype="multipart/form-data" action="${baseURL}${action}"><input type="file" multiple name="${params.files[0]!.name}"><button>Share</button></form>`)
+  // WhatsApp also sends a note about the chat, which Chrome turns into a file of its own and puts first.
+  await app.locator('input').setInputFiles([
+    { name: 'shared.txt', mimeType: 'text/plain', buffer: Buffer.from('Chat history is attached as "WhatsApp Chat with Sara.txt" to this message.') },
+    { name: 'WhatsApp Chat with Sara.txt', mimeType: 'text/plain', buffer: Buffer.from(lines.join('\n')) },
+  ])
   await app.getByRole('button', { name: 'Share' }).click()
   await expect(app).toHaveURL(/#\/import$/)
   await expect(app.getByRole('heading', { name: 'Sara' })).toBeVisible()

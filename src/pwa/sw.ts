@@ -17,7 +17,8 @@ registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html')))
 // A file shared from another app. It is kept on this device for the import screen and goes nowhere else.
 registerRoute(({ url }) => url.href === new URL('share', self.registration.scope).href, async ({ request }) => {
   const files = (await request.formData()).getAll('chat').filter(f => f instanceof File)
-  const file = files.find(f => /\.(txt|zip)$/i.test(f.name)) ?? files[0]
+  // WhatsApp sends a one-line note along with the chat. Chrome makes that a file too, so take the biggest.
+  const file = files.sort((a, b) => b.size - a.size)[0]
   if (file && file.size < 2 ** 31) await putShared(file)
   return Response.redirect('./#/import', 303)
 }, 'POST')
