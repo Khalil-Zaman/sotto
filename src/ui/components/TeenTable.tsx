@@ -179,7 +179,7 @@ function Player({ t, i, name, face, flip, wide }: { t?: Table; i: number; name: 
             <span key={n} className={`${wide ? 'size-2.5' : 'size-2'} shrink-0 rounded-full ${n >= need ? 'bg-emerald-300' : n < won ? 'bg-amber-300' : 'border border-white/60'}`} />
           ))}
         </span>}
-        {g && <span className="text-xs text-teal-50">Total {g.totals[i]! + (handDone(t!) ? 0 : won)}</span>}
+        {g && <span className="text-xs whitespace-nowrap text-teal-50">Total {g.totals[i]! + (handDone(t!) ? 0 : won)}</span>}
       </span>
     </div>
   )

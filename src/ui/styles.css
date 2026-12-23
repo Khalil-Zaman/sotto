@@ -210,7 +210,7 @@ main .teen { height: calc(100dvh - 3.5rem - 1px - env(safe-area-inset-top) - env
 /* A phone on its side: one row of cards, still on one screen. */
 @media (max-height: 520px) and (orientation: landscape) {
   .teen { height: calc(100dvh - 3.6rem - env(safe-area-inset-top)); min-height: 0; }
-  .teen-middle { margin-top: -2.4rem; padding-bottom: .55rem; }
+  .teen-middle { margin-top: -.9rem; padding-bottom: .55rem; }
   .teen-me { position: absolute; bottom: calc(var(--st-hand) + 1.4rem); left: 1.2rem; padding: 0; }
   .teen-suits button { width: 3.5rem; }
   .teen-score { padding-block: .75rem; }
