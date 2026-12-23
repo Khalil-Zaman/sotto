@@ -219,11 +219,11 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
 /** For a game nobody will finish. It ends for everyone, so it takes two taps. */
 function EndGame({ busy, end }: { busy: boolean; end: () => void }) {
   const [sure, setSure] = useState(false)
-  return sure ? <div className="flex items-center justify-between gap-2 text-sm">
-    <span>End this game for everyone?</span>
+  return sure ? <div className="pb-3">
+    <p className="mb-2">End this game for everyone?</p>
     <span className="flex gap-2">
-      <Button variant="secondary" onClick={() => setSure(false)}>Keep playing</Button>
-      <Button disabled={busy} onClick={end}>End it</Button>
+      <Button className="flex-1" variant="secondary" onClick={() => setSure(false)}>Keep playing</Button>
+      <Button className="flex-1" disabled={busy} onClick={end}>End it</Button>
     </span>
   </div> : <button className="min-h-11 text-sm font-semibold text-slate-600 dark:text-slate-300" onClick={() => setSure(true)}>End game</button>
 }
