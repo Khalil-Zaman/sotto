@@ -139,6 +139,14 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
     }
   }, [])
 
+  useEffect(() => {
+    // Android takes a quick stroke for a scroll that is still gliding, and swallows the next tap, such as on Undo.
+    const el = canvas.current!
+    const still = (e: TouchEvent) => e.preventDefault()
+    el.addEventListener('touchstart', still, { passive: false })
+    return () => el.removeEventListener('touchstart', still)
+  }, [])
+
   const choose = async (file?: File) => {
     if (!file) return
     setError('')
