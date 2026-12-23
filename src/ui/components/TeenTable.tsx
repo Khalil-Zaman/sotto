@@ -1,23 +1,57 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  cardGames, dealText, handDone, joinText, options, playText, teenTarget, trick, trickWinner,
+  cardGames, dealText, handDone, joinText, options, playText, startText, teenAt, teenTarget, trick, trickWinner,
   type CardRound, type Table,
 } from '../../messaging/cards'
 import { navigate } from '../router'
-import { Avatar, Button } from './common'
+import { Avatar, Button, Sheet } from './common'
+import { ChatIcon, MenuIcon } from './icons'
 import { Face as CardFace, Inlay, Suit, suitNames } from './teen/art'
 import { isMuted, setMuted, wake } from './teen/fx'
 import type { View } from './teen/layout'
-import { Stage } from './teen/Stage'
+import { GATHER, Stage } from './teen/Stage'
 
 export type Face = { emoji: string; color: string } | undefined
+
+/** What the rest of the page offers. The table fills the screen, so it opens from there. */
+export interface TableExtras {
+  menu?: ReactNode
+  chat?: { count: number; body: ReactNode }
+  invite?: () => void
+}
+
+/** How long to leave the table as it is before the computer plays, so each move can be followed. */
+export function teenPause(t: Table) {
+  const g = t.teen!
+  return g.trump === undefined ? GATHER + 1900 : g.swaps.length || !g.seen.length ? 2000 : t.pile.length === 3 ? 1750 : 900
+}
+
+/** In a shared game the computer's turns arrive all at once. Show them one at a time. */
+function usePlayback(t: Table | undefined) {
+  const total = t?.teen!.log.length ?? 0
+  const [shown, setShown] = useState(total)
+  const at = Math.min(shown, total)
+  const table = useMemo(() => !t || at === total ? t : teenAt(t, at), [t, at, total])
+  const behind = at < total
+  const bot = !!table && table.current >= 3 - table.teen!.bots
+  const held = behind && bot && handDone(table) // the score waits for a tap
+  const followed = useRef(true)
+  useEffect(() => {
+    if (shown > total) setShown(total) // an older move arrived late and changed the game
+    if (!behind) { followed.current = true; return }
+    if (held) return
+    const timer = setTimeout(() => { followed.current = false; setShown(at + 1) }, followed.current && !bot ? 0 : teenPause(table!))
+    return () => clearTimeout(timer)
+  }, [shown, total, behind, held]) // eslint-disable-line react-hooks/exhaustive-deps
+  return { table, behind, next: held ? () => setShown(at + 1) : undefined }
+}
 
 /** This pack starts at the 7s, so the stage numbers its cards from there. */
 const LOW = 16
 const low = (c: number) => c - LOW
 
 /** Teen Do Paanch. The table fills the screen, with your cards always in reach at the bottom. */
-export function TeenTable({ round: r, self, name, busy, send, seed, avatar, again, againLabel, solo }: {
+export function TeenTable({ round: r, self, name, busy: sending, send, seed, avatar, again, againLabel, solo, menu, chat, invite }: {
   round: CardRound
   self: string
   name: (pub: string) => string
@@ -28,8 +62,12 @@ export function TeenTable({ round: r, self, name, busy, send, seed, avatar, agai
   again?: () => void
   againLabel?: string
   solo?: boolean
-}) {
-  const t = r.table
+} & TableExtras) {
+  const { table: t, behind, next } = usePlayback(r.table)
+  const busy = sending || behind
+  const [sheet, setSheet] = useState<'menu' | 'chat'>()
+  const [heard, setHeard] = useState(chat?.count ?? 0)
+  const news = (chat?.count ?? 0) - heard
   const seat = r.players.indexOf(self)
   const tip = r.moves.at(-1) ?? r.id
   // The next player sits on your right, as around a real table.
@@ -91,19 +129,34 @@ export function TeenTable({ round: r, self, name, busy, send, seed, avatar, agai
           <Player {...seatProps(right)} flip />
         </div>
         {t ? <Middle t={t} seat={seat} who={who} busy={busy} play={play} dealt={dealt} why={why} scored={done && scored} />
-          : <Lobby r={r} seat={seat} busy={busy} who={who} join={() => once(joinText(seed(r.id)), r.id)} deal={() => once(dealText(r.moves, seed(r.id)), tip)} />}
-        <div className="teen-me"><Player {...seatProps(me)} wide /></div>
+          : <Lobby r={r} seat={seat} busy={busy} who={who} join={() => once(joinText(seed(r.id)), r.id)} deal={() => once(dealText(r.moves, seed(r.id)), tip)}
+            fill={() => once(startText(r.moves, seed(r.id), 1), tip)} invite={invite} />}
+        <div className="teen-me">
+          <button type="button" aria-label="Menu" className="teen-tool" onClick={() => setSheet('menu')}><MenuIcon size={22} /></button>
+          <Player {...seatProps(me)} wide />
+          {chat ? <button type="button" aria-label={'Game chat' + (news > 0 ? `, ${news} new` : '')} className="teen-tool" onClick={() => { setSheet('chat'); setHeard(chat.count) }}>
+            <ChatIcon size={22} />{news > 0 && <span aria-hidden className="teen-news">{news}</span>}
+          </button> : <span className="size-11" />}
+        </div>
         <div className={t ? 'teen-tray' : 'h-4'} data-tray />
         {t && view && root && <Stage view={view} table={root} name={who} ready={setDealt} celebrate={done && scored && t.winners.includes(seat)}
           blocked={() => { const led = trick(t)[0]; if (led !== undefined) setWhy(`${suitNames[led % 4]} was led, and you have some`) }} />}
-        {t && done && scored && <Score t={t} seat={seat} who={who} busy={busy} play={play} again={again} againLabel={againLabel} solo={solo} />}
+        {t && done && scored && <Score t={t} seat={seat} who={who} busy={sending} play={play} next={next} again={again} againLabel={againLabel} solo={solo} />}
       </div>
-      <details className="mt-3 px-1 text-sm">
-        <summary className="min-h-11 cursor-pointer py-2.5 font-semibold">How to play</summary>
-        <p className="leading-relaxed">{cardGames.teen.rules}</p>
-        <Button variant="secondary" className="mt-3" onClick={() => { setMuted(!quiet); setQuiet(!quiet) }}>{quiet ? 'Turn sound on' : 'Turn sound off'}</Button>
-        {!solo && <p className="mt-2 text-xs">Hands are hidden on screen, but anyone with the chat history can work them out. Play with people you trust.</p>}
-      </details>
+      <Sheet open={sheet === 'menu'} onClose={() => setSheet(undefined)} title="Teen Do Paanch">
+        <div className="grid gap-4 text-slate-900 dark:text-slate-100" onClick={e => { if ((e.target as Element).closest('[data-done]')) setSheet(undefined) }}>
+          <section className="text-sm">
+            <h3 className="mb-1 font-semibold">How to play</h3>
+            <p className="leading-relaxed">{cardGames.teen.rules}</p>
+            {!solo && <p className="mt-2 text-xs">Hands are hidden on screen, but anyone with the chat history can work them out. Play with people you trust.</p>}
+          </section>
+          <Button variant="secondary" onClick={() => { setMuted(!quiet); setQuiet(!quiet) }}>{quiet ? 'Turn sound on' : 'Turn sound off'}</Button>
+          {menu}
+        </div>
+      </Sheet>
+      {chat && <Sheet open={sheet === 'chat'} onClose={() => { setSheet(undefined); setHeard(chat.count) }} title="Game chat">
+        <div className="text-slate-900 dark:text-slate-100">{chat.body}</div>
+      </Sheet>}
     </>
   )
 }
@@ -136,15 +189,20 @@ function Status({ children }: { children: ReactNode }) {
   return <p role="status" className="px-3 text-center text-[15px] font-semibold">{children}</p>
 }
 
-function Lobby({ r, seat, busy, who, join, deal }: { r: CardRound; seat: number; busy: boolean; who: (i: number) => string; join: () => void; deal: () => void }) {
+function Lobby({ r, seat, busy, who, join, deal, fill, invite }: {
+  r: CardRound; seat: number; busy: boolean; who: (i: number) => string; join: () => void; deal: () => void; fill: () => void; invite?: () => void
+}) {
   const missing = 3 - r.players.length
+  const wide = 'min-h-12 w-full max-w-xs'
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
       <div className="teen-fan" aria-hidden>{[26, 31, 22].map(c => <span key={c}><CardFace c={c} /></span>)}</div>
       <Status>{missing ? `Waiting for ${missing} more` : seat === 0 ? 'Everyone’s here' : seat > 0 ? `Waiting for ${who(0)} to deal` : 'Table full'}</Status>
-      {seat === 0 ? <Button className="min-h-12 w-full max-w-xs text-lg" disabled={busy || missing > 0} onClick={deal}>Deal cards</Button>
-        : seat < 0 && missing > 0 && <Button className="min-h-12 w-full max-w-xs text-lg" disabled={busy} onClick={join}>Join table</Button>}
-      {seat >= 0 && missing > 0 && <Button variant="secondary" className="min-h-12 w-full max-w-xs" onClick={() => navigate({ name: 'solo', game: 'teen' })}>Play the computer instead</Button>}
+      {seat < 0 ? missing > 0 && <Button className={wide + ' text-lg'} disabled={busy} onClick={join}>Join table</Button>
+        : !missing ? seat === 0 && <Button className={wide + ' text-lg'} disabled={busy} onClick={deal}>Deal cards</Button>
+          : seat === 0 && missing === 1 ? <Button className={wide + ' text-lg'} disabled={busy} onClick={fill}>Add a computer player</Button>
+            : <Button variant="secondary" className={wide} onClick={() => navigate({ name: 'solo', game: 'teen' })}>Play the computer instead</Button>}
+      {seat >= 0 && missing > 0 && invite && <Button variant="secondary" className={wide} onClick={invite}>Invite someone</Button>}
     </div>
   )
 }
@@ -182,12 +240,14 @@ function Middle({ t, seat, who, busy, play, dealt, why, scored }: {
   )
 }
 
-function Score({ t, seat, who, busy, play, again, againLabel, solo }: {
+function Score({ t, seat, who, busy, play, next: skip, again, againLabel, solo }: {
+  /** The computer has already dealt, so this only moves the screen on. */
+  next?: () => void
   t: Table; seat: number; who: (i: number) => string; busy: boolean; play: (text: string) => void; again?: () => void; againLabel?: string; solo?: boolean
 }) {
   const g = t.teen!
   const over = t.winners.length > 0
-  const next = () => play(playText(options(t)[0]!))
+  const next = skip ?? (() => play(playText(options(t)[0]!)))
   const names = t.winners.map(who).join(' & ')
   return (
     <div className="teen-scrim">
@@ -210,7 +270,7 @@ function Score({ t, seat, who, busy, play, again, againLabel, solo }: {
         </table>
         <div className="mt-4">
           {over ? again && <Button className="w-full" disabled={busy && !solo} onClick={again}>{againLabel ?? 'Play again'}</Button>
-            : solo || t.current === seat ? <Button className="w-full" disabled={busy && !solo} onClick={next}>Deal next hand</Button>
+            : solo || skip || t.current === seat ? <Button className="w-full" disabled={busy && !solo} onClick={next}>Deal next hand</Button>
               : <p className="text-center text-sm">Waiting for {who(t.current)} to deal</p>}
         </div>
       </div>

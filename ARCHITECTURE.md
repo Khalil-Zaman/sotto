@@ -313,6 +313,11 @@ Teen Do Paanch (3-2-5) plays three hands in one table. Each hand is shuffled fro
 and cards owed from the hand before are drawn unseen from the same seed. The card given back is named in the signed
 move, but the interface shows it only as "Gave back a card".
 
+Two people can play with the computer in the third seat. As in Ludo, the host's start message names the computer seat and
+its turns aren't messages: `rateTeen` chooses the same play on every device from what that seat can see. `teenAt` rebuilds
+the table at any earlier play, which is how the screen shows those turns one at a time. While cards are being played, the
+move history is hidden, because remembering them is part of the game.
+
 `ui/components/teen/` draws that table. All thirty cards are always on the page. `layout.ts` works out where each one
 belongs from the state of the game, and `Stage.tsx` moves it there, so dealing, playing, swapping and collecting are the
 same mechanism. Artwork, sounds and particles are generated, with nothing to download. Face-down cards never carry

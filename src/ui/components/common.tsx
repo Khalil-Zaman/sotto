@@ -137,7 +137,8 @@ export function Sheet({
   useEffect(() => {
     if (!open) return
     const prev = document.activeElement as HTMLElement | null
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closing.current()
+    // Only the one on top closes.
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && [...document.querySelectorAll('[role=dialog]')].at(-1) === ref.current && closing.current()
     window.addEventListener('keydown', onKey)
     const first = ref.current?.querySelector<HTMLElement>('input, textarea, button:not([data-close])')
     ;(first ?? ref.current)?.focus()

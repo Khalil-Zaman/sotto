@@ -6,12 +6,12 @@ import {
 import { gameStatus } from '../../messaging/games'
 import { Button } from './common'
 import { LudoTable } from './LudoTable'
-import { TeenTable, type Face } from './TeenTable'
+import { TeenTable, type Face, type TableExtras } from './TeenTable'
 
 type Name = (pub: string) => string
 
 
-export function CardTable({ round: r, self, name, busy, send, seed, avatar, again, againLabel, solo }: {
+export function CardTable({ round: r, self, name, busy, send, seed, avatar, again, againLabel, solo, menu, chat, invite }: {
   round: CardRound
   self: string
   name: Name
@@ -23,9 +23,9 @@ export function CardTable({ round: r, self, name, busy, send, seed, avatar, agai
   again?: () => void
   againLabel?: string
   solo?: boolean
-}) {
+} & TableExtras) {
   if (isLudo(r.kind)) return <LudoTable key={r.id} round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} againLabel={againLabel} solo={solo} />
-  if (r.kind === 'teen') return <TeenTable round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} againLabel={againLabel} solo={solo} />
+  if (r.kind === 'teen') return <TeenTable key={r.id} menu={menu} chat={chat} invite={invite} round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} againLabel={againLabel} solo={solo} />
   const t = r.table
   const seat = r.players.indexOf(self)
   const tip = r.moves.at(-1) ?? r.id

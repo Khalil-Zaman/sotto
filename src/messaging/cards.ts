@@ -97,6 +97,10 @@ export interface Teen {
   given: (number | undefined)[]
   /** Everything played this hand. */
   seen: number[]
+  /** How many of the last seats belong to the computer. */
+  bots: number
+  /** Every play since the deal, the computer's included. */
+  log: string[]
 }
 export interface Table {
   kind: CardKind
@@ -171,7 +175,7 @@ export function deal(kind: CardKind, players: number, seed: string, bots = 0): T
     t.last = 'Started'
     t.ludo = startLudo(players, kind === 'ludo' ? 2 : 4, bots)
   } else if (kind === 'teen') {
-    t.teen = { hand: 0, tricks: [], totals: [0, 0, 0], swaps: [], given: [], seen: [] }
+    t.teen = { hand: 0, tricks: [], totals: [0, 0, 0], swaps: [], given: [], seen: [], bots, log: [] }
     dealTeen(t)
   } else if (kind === 'rummy') {
     for (const s of seats) s.hand = stock.splice(0, players === 2 ? 10 : players === 5 ? 6 : 7)
@@ -380,6 +384,63 @@ function teenOptions(t: Table): Play[] {
   return (follow.length ? follow : hand).map(c => ({ action: 'play', cards: [c] }))
 }
 
+/**
+ * How good each play looks to the computer. It only uses what its own seat can see.
+ * Shared games replay this on every device, so changing it would change games already being played.
+ */
+export function rateTeen(t: Table, plays: Play[], careless = false): number[] {
+  const { hand } = t.seats[t.current]!
+  const { trump, seen } = t.teen!
+  const value = (c: number) => rank(c) - 4 + (c % 4 === trump ? 9 : 0)
+  const table = trick(t)
+  // Cards nobody has shown yet that would beat this one.
+  const beaters = (c: number) => {
+    let n = 0
+    for (let x = rank(c) + 1; x <= 11; x++) if (![...hand, ...seen].includes(x * 4 + c % 4)) n++
+    return n
+  }
+  return plays.map(p => {
+    // Trumps: length first, then strength.
+    if (p.action === 'trump') return hand.filter(c => c % 4 === p.suit).reduce((sum, c) => sum + 6 + rank(c) - 4, 0)
+    // Give back something weak, from a short suit so it can be trumped later.
+    if (p.action === 'give') return -value(p.card) * 3 - hand.filter(c => c % 4 === p.card % 4).length
+    if (p.action !== 'play') return 0
+    const c = p.cards[0]!
+    const cost = value(c)
+    if (!table.length) {
+      // Lead what can't be beaten, and otherwise something small.
+      const sure = careless ? rank(c) === 11 : !beaters(c)
+      return sure ? 100 + (c % 4 === trump ? 5 : 0) - cost / 10 : -cost
+    }
+    if (trickWinner([...table, c], trump!) !== table.length) return -cost
+    // Last to play: the cheapest card that wins. Second: only if it may hold.
+    return table.length === 2 ? 100 - cost : beaters(c) < 2 || c % 4 === trump ? 50 - cost : -cost
+  })
+}
+
+/** A play in Teen Do Paanch, then any computer turns that follow it. */
+function runTeen(t: Table, p: Play) {
+  const g = t.teen!
+  for (;;) {
+    playTeen(t, p)
+    g.log.push(playText(p))
+    if (t.winners.length || t.current < 3 - g.bots) return
+    const plays = options(t)
+    const scores = rateTeen(t, plays)
+    p = plays[scores.indexOf(Math.max(...scores))]!
+    t.by = t.current
+  }
+}
+
+/** The table as it stood after this many plays, to show the computer's turns one at a time. */
+export function teenAt(t: Table, plays: number): Table {
+  const { log, bots } = t.teen!
+  const past = deal('teen', 3, t.seed)
+  for (const text of log.slice(0, plays)) applyPlay(past, text)
+  past.teen!.bots = bots
+  return past
+}
+
 function playTeen(t: Table, p: Play) {
   const g = t.teen!
   const { hand } = t.seats[t.current]!
@@ -542,7 +603,7 @@ export function applyPlay(t: Table, text: string, legacyMoveId?: string): boolea
     return true
   }
   if (t.kind === 'teen') {
-    playTeen(t, p)
+    runTeen(t, p)
     return true
   }
   if (p.action === 'pass') {
@@ -618,7 +679,7 @@ const legacyDealText = (joins: string[]) =>
   '🎲 Dealt cards for ' + (joins.length + 1) + ' · Seats ' + joins.join(' ')
 export const dealText = (joins: string[], share: string) => legacyDealText(joins) + ' · Seed ' + share
 
-/** Ludo starts with this instead, naming how many seats the computer takes. */
+/** Ludo, and Teen Do Paanch for two, start with this instead, naming how many seats the computer takes. */
 export const startText = (joins: string[], share: string, bots: number) =>
   `🎲 Started for ${joins.length + 1 + bots} · Seats ${joins.join(' ')} · Seed ${share} · Computers ${bots}`
 
@@ -675,13 +736,15 @@ export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' |
     } else if (!r.table) {
       if (m.from !== r.players[0] || m.text.length > 400) continue
       const [, seats, seed, computers] = m.text.split(/ · (?:Seats|Seed|Computers) /)
-      const bots = isLudo(r.kind) && /^[0-2]$/.test(computers ?? '') ? Number(computers) : 0
+      // Teen Do Paanch needs three, so two people can have the computer as the third.
+      const seated = isLudo(r.kind) ? /^[0-2]$/ : r.kind === 'teen' ? /^1$/ : undefined
+      const bots = seated?.test(computers ?? '') ? Number(computers) : 0
       const ids = seats?.split(' ')
-      if (!ids || ids.length < cardGames[r.kind].min - 1 || ids.length + bots > cardGames[r.kind].max - 1 || m.replyTo.id !== ids.at(-1)) continue
+      if (!ids || ids.length + (r.kind === 'teen' ? bots : 0) < cardGames[r.kind].min - 1 || ids.length + bots > cardGames[r.kind].max - 1 || m.replyTo.id !== ids.at(-1)) continue
       const legacy = seed === undefined && legacyDealText(ids) === m.text
       const shares: string[] = []
       if (!legacy) {
-        if (!seed || (computers === undefined ? dealText(ids, seed) : isLudo(r.kind) && startText(ids, seed, bots)) !== m.text || !validShare(m.from, r.id, seed)) continue
+        if (!seed || (computers === undefined ? dealText(ids, seed) : seated?.test(computers) && startText(ids, seed, bots)) !== m.text || !validShare(m.from, r.id, seed)) continue
         shares.push(seed)
       }
       const roster = [m.from]

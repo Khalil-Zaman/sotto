@@ -14,7 +14,8 @@ test('three people play a hand of Teen Do Paanch on one screen, and pick up afte
   const button = (p: Person, name: string | RegExp) => p.page.getByRole('button', { name })
   await alice.page.getByRole('button', { name: 'Games', exact: true }).click()
   await button(alice, /^Teen Do Paanch/).click()
-  await expect(button(alice, 'Deal cards')).toBeDisabled()
+  await expect(button(alice, 'Invite someone')).toBeVisible()
+  await expect(button(alice, 'Deal cards')).toHaveCount(0) // not yet
   await expect(bob.page.getByTitle('Waiting for you')).toHaveText('1')
   for (const p of [bob, carol]) {
     await messages(p.page).filter({ hasText: 'Teen Do Paanch · Join the table' }).click()
@@ -43,6 +44,21 @@ test('three people play a hand of Teen Do Paanch on one screen, and pick up afte
     }).toBe(1) // never two players at once
     return people[at]!
   }
+  // Nothing under the table, and nothing that lists what has been played.
+  await expect(alice.page.getByText('How to play')).toHaveCount(0)
+  expect(await alice.page.getByRole('dialog').evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+  await button(alice, 'Menu').click()
+  await expect(alice.page.getByText('How to play')).toBeVisible()
+  await expect(button(alice, 'End game')).toBeVisible()
+  await alice.page.screenshot({ path: test.info().outputPath('menu.png') })
+  await alice.page.keyboard.press('Escape')
+  await button(alice, /^Game chat/).click()
+  await expect(alice.page.getByText('Move history')).toHaveCount(0)
+  await alice.page.getByLabel('Game message').fill('Good luck')
+  await button(alice, 'Post').click()
+  await alice.page.keyboard.press('Escape')
+  await expect(button(bob, 'Game chat, 1 new')).toBeVisible()
+  await expect(button(alice, 'Menu')).toBeVisible() // the game is still open
   for (let i = 0; i < 30; i++) {
     const p = await turn()
     const before = await hand(p).locator('[data-zone=hand]').count()
@@ -82,4 +98,40 @@ test('plays Teen Do Paanch against the computer, and keeps the score until tappe
   await expect(page.getByRole('status')).toHaveText('Hand 1 done')
   await page.getByRole('button', { name: 'Deal next hand' }).click()
   await expect(page.getByText('Hand 2 of 3')).toBeVisible()
+})
+
+test('two people can have the computer as the third player', async ({ browser }) => {
+  const alice = await person(browser, 'Alice')
+  const bob = await person(browser, 'Bob')
+  const people = [alice, bob]
+  const button = (p: Person, name: string | RegExp) => p.page.getByRole('button', { name })
+  await openInvite(bob, await createChat(alice.page))
+  await expect(alice.page.getByTestId('chat-title')).toContainText('Bob')
+  await alice.page.getByRole('button', { name: 'Games', exact: true }).click()
+  await button(alice, /^Teen Do Paanch/).click()
+  await expect(button(alice, 'Invite someone')).toBeVisible()
+  await messages(bob.page).filter({ hasText: 'Teen Do Paanch · Join the table' }).click()
+  await button(bob, 'Join table').click()
+  await button(alice, 'Add a computer player').click()
+  await button(bob, /^Hearts$/).click({ timeout: 20_000 }) // Bob picks trumps in the first hand
+  const held = (p: Person) => hand(p).locator('[data-zone=hand]')
+  let shown = false
+  for (let i = 0; i < 20; i++) {
+    let at = -1
+    await expect.poll(async () => (at = (await Promise.all(people.map(p => hand(p).locator('.st-can').count()))).findIndex(n => n > 0)), { intervals: [100] }).toBeGreaterThan(-1)
+    const p = people[at]!
+    const before = await held(p).count()
+    await p.page.waitForTimeout(360)
+    await hand(p).locator('.st-can').first().click()
+    await expect(held(p)).toHaveCount(before - 1)
+    // The computer waits its turn instead of answering at once.
+    if (!shown && await p.page.getByText(/^Waiting for (?!Alice|Bob)/).isVisible()) {
+      shown = true
+      await p.page.screenshot({ path: test.info().outputPath('computer.png') })
+    }
+  }
+  expect(shown).toBe(true)
+  for (const p of people) await expect(p.page.getByRole('status').filter({ hasText: 'Hand 1 done' })).toBeVisible({ timeout: 15_000 })
+  await alice.page.screenshot({ path: test.info().outputPath('score.png') })
+  await Promise.all(people.map(p => p.context.close()))
 })

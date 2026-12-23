@@ -10,7 +10,7 @@ import { allGames, findGames, isChallenge } from '../gameSearch'
 import { botName } from '../../messaging/ludo'
 import { GameSearch } from '../components/GameSearch'
 import { botFace, fullTable, GameTile } from '../components/GameTile'
-import { GATHER } from '../components/teen/Stage'
+import { teenPause } from '../components/TeenTable'
 import { StrategyBoard } from '../components/StrategyBoard'
 import { Button, IconButton, TopBar } from '../components/common'
 import { goBack, navigate } from '../router'
@@ -80,12 +80,10 @@ function Play({ game }: { game: SoloGame }) {
   useEffect(() => {
     if (!waiting || (table && handDone(table))) return // the score waits for a tap
     // A short pause so each move can be followed, and longer while cards are being dealt.
-    const g = table?.teen
-    const dealing = !g ? 0 : g.trump === undefined ? GATHER + 1900 : g.swaps.length || !g.seen.length ? 2000 : table.pile.length === 3 ? 1750 : 0
     const timer = setTimeout(() => setSolo(s => {
       const move = botMove(s)
       return move ? { ...s, moves: [...s.moves, move] } : s
-    }), dealing || (table && /^Flipped|Took the pile|burned/i.test(table.last) ? 2500 : table ? 900 : 500))
+    }), table?.teen ? teenPause(table) : table && /^Flipped|Took the pile|burned/i.test(table.last) ? 2500 : table ? 900 : 500)
     return () => clearTimeout(timer)
   }, [waiting, solo, table])
   const send = (text: string) => setSolo(s => {
@@ -106,12 +104,25 @@ function Play({ game }: { game: SoloGame }) {
         ))}
       </div>
   )
+  const restart = (
+      <div className="mt-4">
+        {over && (teen || ludo) ? null : over ? <Button className="w-full" onClick={again}>Play again</Button> : !round.moves.length ? null : confirm ? (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm">Give up this game?</span>
+            <span className="flex gap-2">
+              <Button variant="secondary" onClick={() => setConfirm(false)}>Keep playing</Button>
+              <Button data-done onClick={again}>New game</Button>
+            </span>
+          </div>
+        ) : <Button variant="secondary" className="w-full" onClick={() => setConfirm(true)}>New game</Button>}
+      </div>
+  )
   return (
     <>
       {!teen && !ludo && difficulty}
       {isCardRound(round) ? (
         <CardTable key={solo.seed} round={round} self={you} name={name} busy={waiting} send={send} seed={() => ''} solo
-          avatar={botFace} again={again} />
+          avatar={botFace} again={again} menu={<div>{difficulty}{restart}</div>} />
       ) : 'position' in round ? (
         <StrategyBoard key={solo.seed + round.moves.length} round={round} self={you} name={name} busy={waiting} send={send} />
       ) : (
@@ -126,24 +137,13 @@ function Play({ game }: { game: SoloGame }) {
           <p className="my-3 text-center text-sm text-slate-600 dark:text-slate-300">Line up {games[round.kind].goal === 4 ? 'four' : 'three'} to win.</p>
         </>
       )}
-      {teen && difficulty}
       {ludo && <div role="radiogroup" aria-label="Pieces" className="my-4 flex rounded-xl bg-slate-200 p-1 dark:bg-ink-700">
         {([['ludo', 'Quick · 2 pieces'], ['ludoClassic', 'Classic · 4 pieces']] as const).map(([kind, label]) => (
           <button key={kind} role="radio" aria-checked={game === kind} onClick={() => navigate({ name: 'solo', game: kind }, { replace: true })}
             className="min-h-10 flex-1 rounded-lg text-sm font-semibold aria-checked:bg-white aria-checked:shadow-sm dark:aria-checked:bg-brand-700">{label}</button>
         ))}
       </div>}
-      <div className="mt-4">
-        {over && (teen || ludo) ? null : over ? <Button className="w-full" onClick={again}>Play again</Button> : !round.moves.length ? null : confirm ? (
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm">Give up this game?</span>
-            <span className="flex gap-2">
-              <Button variant="secondary" onClick={() => setConfirm(false)}>Keep playing</Button>
-              <Button onClick={again}>New game</Button>
-            </span>
-          </div>
-        ) : <Button variant="secondary" className="w-full" onClick={() => setConfirm(true)}>New game</Button>}
-      </div>
+      {!teen && restart}
     </>
   )
 }

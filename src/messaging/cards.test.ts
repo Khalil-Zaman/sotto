@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { generateIdentity, type Identity } from '../crypto/identity'
-import { applyPlay, cardGames, cardInvite, cardKinds, count, deal, dealText, joinText, meldOf, displayMove, handDone, isLudo, options, playText, points, replayCards, seedShare, teenTarget, trickWinner } from './cards'
+import { applyPlay, cardGames, cardInvite, cardKinds, count, deal, dealText, joinText, meldOf, displayMove, handDone, isLudo, options, playText, points, replayCards, seedShare, startText, teenAt, teenTarget, trickWinner } from './cards'
 
 const people = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map(n => [n, generateIdentity()])) as Record<string, Identity>
 const pub = (n: string) => people[n]!.publicKey
@@ -267,6 +267,39 @@ describe('rummy', () => {
 })
 
 describe('teen do paanch', () => {
+  it('has the computer as the third player when two people ask for it', () => {
+    const [a, b] = [generateIdentity(), generateIdentity()]
+    const log: { id: string; from: string; text: string; replyTo?: { id: string } }[] = [{ id: '0', from: a.publicKey, text: cardInvite('teen') }]
+    const add = (from: typeof a, text: string, parent: string) => { log.push({ id: String(log.length), from: from.publicKey, text, replyTo: { id: parent } }); return String(log.length - 1) }
+    const round = () => replayCards(log).rounds.get('0')!
+    add(b, joinText(seedShare(b, '0')), '0')
+    const mine = seedShare(a, '0')
+    add(b, startText(['1'], seedShare(b, '0'), 1), '1') // not the host
+    add(a, startText(['1'], mine, 0), '1') // nobody in the third seat
+    add(a, startText(['1'], mine, 2), '1') // four seats
+    expect(round().table).toBeUndefined()
+    let tip = add(a, startText(['1'], mine, 1), '1')
+    expect(displayMove(log.at(-1)!.text)).toBe('🎲 Started for 3')
+    expect(round().players).toEqual([a.publicKey, b.publicKey, 'bot1'])
+    for (let i = 0; !round().table!.winners.length; i++) {
+      const r = round()
+      const t = r.table!
+      expect(t.current).toBeLessThan(2) // it never waits for the computer
+      tip = add(t.current ? b : a, playText(options(t)[i % options(t).length]!), tip)
+      expect(round().moves).toHaveLength(r.moves.length + 1)
+    }
+    const t = round().table!
+    expect(t.teen!.totals.reduce((x, y) => x + y)).toBe(30)
+    expect(t.teen!.log.filter(p => p.startsWith('🎲 Played') || /♣|♦|♥|♠/.test(p)).length).toBeGreaterThanOrEqual(90)
+    // Every step can be shown again, one card at a time.
+    for (let n = 1; n <= t.teen!.log.length; n++) {
+      const [was, now] = [teenAt(t, n - 1), teenAt(t, n)]
+      expect(now.teen!.log).toHaveLength(n)
+      expect(was.current === 2 || log.some(m => m.text === now.teen!.log.at(-1))).toBe(true)
+    }
+    expect({ ...teenAt(t, t.teen!.log.length), by: 0, last: '' }).toEqual({ ...t, by: 0, last: '' })
+  })
+
   const card = (name: string) => ['3','4','5','6','7','8','9','10','J','Q','K','A','2'].indexOf(name.slice(0, -1)) * 4 + '♣♦♥♠'.indexOf(name.at(-1)!)
   const cards = (names: string) => names.split(' ').map(card)
   const act = (t: ReturnType<typeof deal>, text: string) => expect(applyPlay(t, '🎲 ' + text), text).toBe(true)

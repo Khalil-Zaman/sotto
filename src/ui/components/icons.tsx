@@ -36,6 +36,16 @@ export const EraserIcon = (p: P) => (
     <path d="M8 20l-4.6-4.6a2 2 0 010-2.8l9.2-9.2a2 2 0 012.8 0l5.2 5.2a2 2 0 010 2.8L12.2 20zM21 20H8M7.5 8.5l8 8" />
   </Svg>
 )
+export const MenuIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M5 7h14M5 12h14M5 17h14" />
+  </Svg>
+)
+export const ChatIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 5h16v11H11l-5 4v-4H4Z" />
+  </Svg>
+)
 export const SendIcon = (p: P) => (
   <Svg {...p}>
     <path d="M4 12l16-8-6 16-2.5-6.5L4 12z" />

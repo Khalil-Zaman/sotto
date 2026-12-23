@@ -5,9 +5,11 @@ import { displayMove } from '../../messaging/cards'
 import { nearly, tidyGuess, type Drawing } from '../../messaging/drawing'
 import { Button } from './common'
 
-export function Thread({ root, room, engine, judge, voting, prompt = 'Game message', drawing, silent, unchecked }: {
+export function Thread({ root, room, engine, judge, voting, prompt = 'Game message', drawing, silent, unchecked, playing }: {
   root: string; room: RoomView; engine: RoomEngine; judge?: string; voting?: boolean; prompt?: string
   drawing?: Drawing; silent?: boolean
+  /** Cards are for remembering, so what was played stays hidden until the game is over. */
+  playing?: boolean
   /** Who decides, for drawings from before guesses were checked by the game */
   unchecked?: string
 }) {
@@ -16,7 +18,7 @@ export function Thread({ root, room, engine, judge, voting, prompt = 'Game messa
   const [failed, setFailed] = useState(false)
   const [picking, pick] = useState('')
   const notes = room.notes.get(root) ?? []
-  const moves = room.gameLog.get(root) ?? []
+  const moves = (room.gameLog.get(root) ?? []).filter(m => !playing || (m.superseded && m.mine))
   const guessing = drawing && !drawing.over
   const winner = drawing ? drawing.guess : notes.find(n => n.from === judge && n.award)?.award
   const self = room.members.find(m => m.isSelf)!.pub
