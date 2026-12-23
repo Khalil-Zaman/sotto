@@ -2,12 +2,14 @@ import { useState } from 'react'
 import type { RoomEngine } from '../../messaging/engine'
 import type { RoomView } from '../../messaging/view'
 import { displayMove } from '../../messaging/cards'
-import type { Drawing } from '../../messaging/drawing'
+import { nearly, type Drawing } from '../../messaging/drawing'
 import { Button } from './common'
 
-export function Thread({ root, room, engine, judge, voting, prompt = 'Game message', drawing, silent }: {
+export function Thread({ root, room, engine, judge, voting, prompt = 'Game message', drawing, silent, unchecked }: {
   root: string; room: RoomView; engine: RoomEngine; judge?: string; voting?: boolean; prompt?: string
   drawing?: Drawing; silent?: boolean
+  /** Who decides, for drawings from before guesses were checked by the game */
+  unchecked?: string
 }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -17,6 +19,9 @@ export function Thread({ root, room, engine, judge, voting, prompt = 'Game messa
   const guessing = drawing && !drawing.over
   const winner = drawing ? drawing.guess : notes.find(n => n.from === judge && n.award)?.award
   const self = room.members.find(m => m.isSelf)!.pub
+  const mine = notes.findLast(n => n.from === self && !n.award)
+  const verdict = !mine || silent ? undefined : unchecked ? `Sent. ${unchecked} will say if it’s right.` :
+    guessing ? nearly(drawing, mine.text) ? `So close! “${mine.text}” is nearly it.` : `Not “${mine.text}”. Try again!` : undefined
   async function send(award?: string) {
     if (busy || (!award && !text.trim())) return
     setBusy(true)
@@ -51,12 +56,14 @@ export function Thread({ root, room, engine, judge, voting, prompt = 'Game messa
               Vote · {n.votes.length}
             </button>}
             {n.id === winner && <strong> 🏆 Winner</strong>}
+            {guessing && <span className="float-right ml-2 text-slate-600 dark:text-slate-300">{nearly(drawing, n.text) ? 'Close' : '✕ No'}</span>}
             {judge === self && !winner && !drawing?.over && n.from !== self && (
               <button className="ml-2 font-bold text-brand-700 dark:text-brand-100" onClick={() => void send(n.id)}>{drawing ? 'Accept' : 'Pick winner'}</button>
             )}
           </div>
         ))}
       </div>
+      {verdict && <p key={mine!.id} role="status" className="mb-2 rounded-lg bg-amber-100 px-3 py-2 font-semibold break-words text-amber-900 dark:bg-amber-900 dark:text-amber-50">{verdict}</p>}
       {!silent && <form className="flex gap-2" onSubmit={e => { e.preventDefault(); void send() }}>
         <input className="room-input min-w-0 flex-1" value={text} onChange={e => setText(e.target.value)}
           placeholder={prompt} aria-label={prompt} maxLength={500} />

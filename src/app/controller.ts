@@ -2,7 +2,7 @@
  * AppController: glue between storage, one RoomEngine per conversation and the
  * React UI. Exposes an immutable snapshot for useSyncExternalStore.
  */
-import { callsFor } from '../messaging/games'
+import { callsFor } from '../messaging/calls'
 import { localDevice, ownerKey } from '../crypto/devices'
 import { receiverKey } from '../crypto/transfer'
 import { makeTransfer, readTransfer } from './transfer'
@@ -15,7 +15,7 @@ import { fromB64u, randomBytes, toB64u, utf8 } from '../crypto/encoding'
 import { handoverHash } from '../crypto/handover'
 import { addManifest } from '../pwa/install'
 import { isInstalled, isIOS } from '../pwa/platform'
-import { clearNotices, describe, showNotice } from '../pwa/notice'
+import { clearNotices, describe, notifies, showNotice } from '../pwa/notice'
 import { generateIdentity, identityFromSecret } from '../crypto/identity'
 import { newRoomSecret, roomIdFromSecret } from '../crypto/room'
 import { RoomEngine, type EngineStatus } from '../messaging/engine'
@@ -337,6 +337,7 @@ export class AppController {
   resumeAll = () => {
     for (const e of this.engines.values()) e.resume()
     for (const box of this.mailboxes.values()) box.resume()
+    void this.checkPush().catch(() => undefined)
   }
 
   // -------------------------------------------------------------- rooms
@@ -475,9 +476,7 @@ export class AppController {
    */
   defaultNotifications() {
     if (this.snap.phase !== 'ready' || !this.engines.size || this.notifications() !== 'off' || notificationsLater.get()) return
-    const chosen = localStorage.getItem(notificationsKey)
-    // Allowed but off, with nothing recorded: they turned them off before this was recorded.
-    if (chosen === 'off' || (!chosen && Notification.permission !== 'default')) return
+    if (localStorage.getItem(notificationsKey) === 'off') return
     void this.enableNotifications().catch(() => undefined)
   }
 
@@ -508,19 +507,33 @@ export class AppController {
     return status < 300 ? 'sent' : 'refused'
   }
 
-  /** Browsers can drop a subscription at any time. Renew it, or notice it was revoked. */
+  private checking = false
+  /**
+   * Browsers can drop a subscription at any time, and nobody can reach this
+   * device until a new one is announced. So look on every return to the app,
+   * and also when the phone allows notifications but none was ever set up.
+   */
   private async checkPush() {
-    if (!this.self.push || !pushOrigin) return
-    if (this.notifications() !== 'on') return this.savePush(undefined)
-    const registration = await navigator.serviceWorker.ready
-    const current = await registration.pushManager.getSubscription()
-    if (current?.endpoint !== this.self.push.endpoint) await this.subscribePush()
+    if (this.checking || this.enabling || this.snap.phase !== 'ready' || !this.notifications()) return
+    this.checking = true
+    try {
+      if (Notification.permission !== 'granted') {
+        if (this.self.push) await this.savePush(undefined)
+        return
+      }
+      if (!this.self.push && (!this.engines.size || localStorage.getItem(notificationsKey) === 'off' || notificationsLater.get())) return
+      const registration = await navigator.serviceWorker.ready
+      const current = await registration.pushManager.getSubscription()
+      if (!this.self.push || current?.endpoint !== this.self.push.endpoint) await this.subscribePush()
+    } finally {
+      this.checking = false
+    }
   }
 
   /** The app is open but hidden, so the sender's device saw us receive this and won't notify us. */
   private async noticeLive(id: string, e: StoredEvent) {
     if (document.visibilityState === 'visible' || this.notifications() !== 'on' || !e.inner ||
-        (e.type !== 'chat' && e.type !== 'snap')) return
+        !notifies(e.type)) return
     if (e.type === 'snap' && ![undefined, this.self.identity.publicKey].includes((e.inner.body as SnapBody).to)) return
     await this.refreshView(id)
     if (!callsFor(this.views.get(id), e.id, this.self.identity.publicKey)) return

@@ -2,6 +2,7 @@ import { encryptPush, maxPushBytes, vapidHeader } from '../crypto/push'
 import { utf8 } from '../crypto/encoding'
 import type { RoomEngine } from '../messaging/engine'
 import { forwardPush } from '../network/push'
+import { notifies } from '../pwa/notice'
 import type { PushNotice, PushPayload, SnapBody } from '../protocol/schema'
 import type { StoredEvent } from '../storage/types'
 
@@ -43,7 +44,7 @@ export class Pusher {
     const ids = this.batch
     this.batch = new Set()
     const events = (await this.engine.events()).filter(e => ids.has(e.id) && !e.gone && e.inner && e.sealed &&
-      (e.type === 'chat' || e.type === 'snap')).sort((a, b) => b.seq - a.seq)
+      notifies(e.type)).sort((a, b) => b.seq - a.seq)
     const { skip, calls } = await this.info()
     const online = new Set(this.engine.status().online.map(p => p.pub))
     for (const target of this.engine.getRoom().pushTargets ?? []) {

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { readDrawing, wordClue, words } from './drawing'
+import { nearly, readDrawing, wordClue, words } from './drawing'
 
 const snap = (word: string) => ({ mode: 'draw' as const, from: 'drawer', caption: wordClue(word) })
 const say = (id: string, from: string, text: string, award?: string) => ({ id, from, text, ...(award ? { award } : {}) })
@@ -36,4 +36,10 @@ it('never lets the drawer win, but they can reveal the word or accept a near mis
 
 it('leaves older drawings as they were', () => {
   expect(readDrawing({ mode: 'draw', from: 'a', caption: 'My cat' }, [])).toBeUndefined()
+})
+
+it('hints at a near miss, but not at a different word', () => {
+  const near = (word: string, guess: string) => nearly(readDrawing(snap(word), [])!, guess)
+  for (const [word, guess] of [['elephant', 'elefant'], ['carrot', 'carrots'], ['ice cream', 'cream'], ['fire engine', 'Fire']]) expect(near(word!, guess!)).toBe(true)
+  for (const [word, guess] of [['cat', 'bat'], ['elephant', 'giraffe'], ['boat', 'ship'], ['cat', '!'], ['cat', 'the cat']]) expect(near(word!, guess!)).toBe(false)
 })

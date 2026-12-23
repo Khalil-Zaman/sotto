@@ -50,3 +50,22 @@ export function readDrawing(snap: Pick<Snap, 'mode' | 'caption' | 'from'>, notes
 /** A creative game with a winner, or one that was given up. */
 export const snapOver = (s: Pick<Snap, 'mode' | 'caption' | 'from'>, notes: Note[] = []) =>
   readDrawing(s, notes)?.over ?? notes.some(n => n.from === s.from && !!n.award)
+
+function edits(a: string, b: string) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++)
+      next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)))
+    row = next
+  }
+  return row[b.length]!
+}
+
+/** A wrong guess that deserves a hint: misspelt, or one word of two. */
+export function nearly(d: Drawing, guess: string) {
+  const word = d.word && plain(d.word), said = plain(guess)
+  if (!word || !said || said === word) return false
+  return edits(said, word) <= (word.length > 7 ? 2 : word.length > 3 ? 1 : 0) ||
+    (d.word!.includes(' ') && d.word!.split(' ').includes(said))
+}

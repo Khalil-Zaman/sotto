@@ -7,7 +7,7 @@ import { openEvent } from '../crypto/seal'
 import { isPushPayload, isRoomId } from '../protocol/schema'
 import type { RoomRecord, SelfRecord } from '../storage/types'
 import { putShared } from '../storage/imports'
-import { describe, showNotice } from './notice'
+import { describe, notifies, showNotice } from './notice'
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: (string | { url: string; revision: string | null })[] }
 
@@ -48,7 +48,7 @@ async function read(raw: unknown) {
   if (!raw.e) return notice
   // The message proves itself: encrypted with the room key and signed by its author.
   const opened = await openEvent(raw.e, (await deriveRoomKeys(room.secret)).encKey, room.id)
-  if (!opened.ok || (opened.inner.type !== 'chat' && opened.inner.type !== 'snap') ||
+  if (!opened.ok || !notifies(opened.inner.type) ||
       opened.inner.from === me.identity.publicKey || opened.inner.ts + week < Date.now()) return
   return { ...notice, body: describe(opened.inner) }
 }

@@ -260,7 +260,7 @@ function Viewer({ snap: s, room, engine, self, name, select, next, back: leave }
         {s.mode === 'draw' && ended && <Button className="w-full" onClick={() => select({ create: 'draw' })}>
           {drawing?.winner === self ? 'Your turn to draw' : 'Draw the next one'}
         </Button>}
-        <Thread drawing={drawing} silent={s.mode === 'draw' && mine && !ended} voting={s.mode === 'caption'} root={s.id} room={room} engine={engine} judge={s.mode === 'hunt' ? undefined : s.from}
+        <Thread drawing={drawing} unchecked={s.mode === 'draw' && !drawing && !mine && !ended ? name(s.from) : undefined} silent={s.mode === 'draw' && mine && !ended} voting={s.mode === 'caption'} root={s.id} room={room} engine={engine} judge={s.mode === 'hunt' ? undefined : s.from}
           prompt={s.mode === 'draw' && !ended ? 'Guess the drawing' : s.mode === 'caption' ? 'Suggest a caption' : 'Game message'} />
       </> : <>
         <div className="flex flex-wrap items-center gap-3">

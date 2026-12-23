@@ -1,10 +1,21 @@
 import { mediaLabel, type Snap } from '../messaging/media'
 import type { BodyByType, InnerEvent } from '../protocol/schema'
 
+export const notifies = (type: string) => type === 'chat' || type === 'snap' || type === 'thread'
+
+/** Seat lists and card moves mean nothing in a notification, and could give a hand away. */
+function describeMove(text: string) {
+  if (/ · (Tap to play|Join the table)$/.test(text)) return text.slice(3)
+  if (/^🎲 (Dealt cards|Started) for /.test(text)) return 'Started the game'
+  if (text.startsWith('🎲 Joined the table')) return 'Joined the game'
+  return text === '🎲 Resigned' ? 'Resigned' : 'Made a move'
+}
+
 export function describe(inner: InnerEvent) {
   if (inner.type === 'snap') return mediaLabel(inner.body as Snap)
+  if (inner.type === 'thread' && (inner.body as BodyByType['thread']).award) return 'Picked a winner'
   const { text } = inner.body as BodyByType['chat']
-  return text.startsWith('🎲 ') ? 'Made a move' : text.length > 240 ? text.slice(0, 240) + '…' : text
+  return text.startsWith('🎲 ') ? describeMove(text) : text.length > 240 ? text.slice(0, 240) + '…' : text
 }
 
 /** One notification per chat, replaced by the newest message. */

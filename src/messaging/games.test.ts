@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest'
-import { callsFor, canPlay, finished, invitation, moveText, replay, roomGames, target, type Kind } from './games'
-import type { MessageView } from './view'
+import { canPlay, finished, invitation, moveText, replay, target, type Kind } from './games'
 
 function start(kind: Kind) {
   const log = [{ id: '0', from: 'a', text: invitation(kind), replyTo: undefined as { id: string } | undefined }]
@@ -55,12 +54,3 @@ it('detects a diagonal line', () => {
   expect(state().winning).toHaveLength(4)
 })
 
-it('only tells whoever plays next about a move, and nobody about one that did not count', () => {
-  const say = (id: string, from: string, text: string, to?: string) => ({ id, from, text, replyTo: to ? { id: to } : undefined, ts: 1 }) as unknown as MessageView
-  const log = [say('0', 'a', invitation('crosses')), say('1', 'a', '🎲 X at A1', '0'), say('2', 'b', '🎲 O at B2', '1'), say('3', 'c', '🎲 O at C3', '1')]
-  const room = { ...roomGames(log), gameLog: new Map([['0', log.slice(1)]]) }
-  expect(['a', 'b', 'c'].map(p => callsFor(room, '2', p))).toEqual([true, false, false])
-  expect(['a', 'b', 'c'].map(p => callsFor(room, '3', p))).toEqual([false, false, false])
-  expect(callsFor(room, '0', 'c')).toBe(true) // the invitation itself
-  expect(callsFor(room, 'ordinary chat', 'c')).toBe(true)
-})

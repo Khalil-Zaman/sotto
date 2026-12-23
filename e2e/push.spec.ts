@@ -112,3 +112,49 @@ test('a closed app gets a notification with the message, and its chat has the me
   await expect(b.page.getByRole('switch', { name: /New messages/ })).not.toBeChecked()
   await b.context.close()
 })
+
+test('sets up notifications the phone already allows, and replaces an address the browser dropped', async ({ browser }) => {
+  const b = await person(browser, 'Bob', { offline: true })
+  await b.context.addInitScript(() => {
+    // The browser's own state: allowed, and whichever address it holds now.
+    Object.defineProperty(Notification, 'permission', { get: () => 'granted' })
+    const held = () => localStorage.getItem('test-sub')
+    const sub = () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/' + held(), getKey: (n: string) => new Uint8Array(n === 'auth' ? 16 : 65).fill(4).buffer,
+      unsubscribe: async () => { localStorage.removeItem('test-sub'); return true } }) as unknown as PushSubscription
+    PushManager.prototype.subscribe = async () => {
+      const n = Number(localStorage.getItem('test-count')) + 1
+      localStorage.setItem('test-count', String(n))
+      localStorage.setItem('test-sub', 'address' + n)
+      return sub()
+    }
+    PushManager.prototype.getSubscription = async () => held() ? sub() : null
+  })
+  await b.page.reload()
+  await createChat(b.page)
+  const back = () => b.page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  /** The address the chat's members have been told, once a relay has it. */
+  const announced = () => b.page.evaluate(() => new Promise<string | undefined>(resolve => {
+    const open = indexedDB.open('sotto')
+    open.onsuccess = () => {
+      const all = open.result.transaction('rooms').objectStore('rooms').getAll()
+      all.onsuccess = () => { open.result.close(); resolve((all.result[0] as { pushSent?: { endpoint: string } } | undefined)?.pushSent?.endpoint.split('/').at(-1)) }
+    }
+  }))
+  await back()
+  await expect.poll(announced).toBe('address1')
+  await back()
+  await b.page.waitForTimeout(500)
+  expect(await announced()).toBe('address1') // nothing changed, so nothing to renew
+  await b.page.evaluate(() => localStorage.removeItem('test-sub'))
+  await back()
+  await expect.poll(announced).toBe('address2')
+  // Turning them off is respected.
+  await b.page.goto('./#/settings')
+  await b.page.getByText('New messages', { exact: true }).click()
+  await expect.poll(announced).toBe('')
+  await back()
+  await b.page.getByRole('button', { name: 'Back' }).click()
+  await b.page.waitForTimeout(500)
+  expect(await b.page.evaluate(() => localStorage.getItem('test-count'))).toBe('2')
+  await b.context.close()
+})
