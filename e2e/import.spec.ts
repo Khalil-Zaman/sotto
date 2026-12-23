@@ -5,7 +5,7 @@ import { zip } from '../src/test/zip'
 const lines = Array.from({ length: 900 }, (_, i) =>
   `${String(1 + Math.floor(i / 40)).padStart(2, '0')}/11/2026, ${String(8 + Math.floor((i % 40) / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')} - ${i % 3 ? 'Sara' : 'Omar'}: Message number ${i}`)
 lines[10] = lines[10]!.replace(/: .*/, ': the biryani recipe <b>not bold</b> https://example.com/x')
-lines.push('24/11/2026, 09:00 - Sara: IMG-1.png (file attached)', 'Our garden', '24/11/2026, 09:01 - Omar: VID-1.mp4 (file attached)', '24/11/2026, 09:02 - Sara: The end')
+lines.push('24/11/2026, 09:00 - Sara: IMG-1.png (file attached)', 'Our garden', '24/11/2026, 09:01 - Omar: VID-1.mp4 (file attached)', '24/11/2026, 09:01 - Omar: ', '24/11/2026, 09:02 - Sara: The end')
 
 test('imports a WhatsApp chat with a photo, searches it, and deletes it', async ({ page }) => {
   const outside: string[] = []
@@ -18,7 +18,7 @@ test('imports a WhatsApp chat with a photo, searches it, and deletes it', async 
   await input.setInputFiles({ name: 'list.txt', mimeType: 'text/plain', buffer: Buffer.from('eggs, milk') })
   await expect(page.getByRole('alert')).toContainText('doesn’t look like a WhatsApp chat')
   await input.setInputFiles({ name: 'WhatsApp Chat with Sara.zip', mimeType: 'application/zip', buffer: zip({ 'WhatsApp Chat with Sara.txt': lines.join('\n'), 'IMG-1.png': readFileSync('public/icon-192.png') }) })
-  await expect(page.getByText('903 messages · 1 photo')).toBeVisible()
+  await expect(page.getByText('904 messages · 1 photo')).toBeVisible()
   await expect(page.getByRole('radio', { name: 'Omar' })).toBeChecked()
   await page.screenshot({ path: test.info().outputPath('who.png') })
   await page.getByRole('button', { name: 'Import chat' }).click()
@@ -27,6 +27,7 @@ test('imports a WhatsApp chat with a photo, searches it, and deletes it', async 
   await expect(message('The end')).toBeInViewport()
   await expect(message('VID-1')).toHaveCount(0)
   await expect(page.getByText('🎬 Video · not imported')).toBeVisible()
+  await expect(page.getByText('💬 Message · not imported')).toBeVisible()
   await expect.poll(() => page.getByRole('button', { name: 'Photo from Sara' }).locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(192)
   await page.waitForTimeout(300)
   await page.screenshot({ path: test.info().outputPath('chat.png') })
@@ -49,7 +50,7 @@ test('imports a WhatsApp chat with a photo, searches it, and deletes it', async 
 
   await page.goto('./#/')
   await page.reload()
-  await page.getByRole('button', { name: /Sara.*903 messages/ }).click()
+  await page.getByRole('button', { name: /Sara.*904 messages/ }).click()
   await expect(message('The end')).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0) // read-only
   await page.getByRole('button', { name: 'Delete imported chat' }).click()
@@ -77,7 +78,7 @@ test('takes a chat shared from WhatsApp on Android', async ({ page, context, bas
   await app.getByRole('button', { name: 'Share' }).click()
   await expect(app).toHaveURL(/#\/import$/)
   await expect(app.getByRole('heading', { name: 'Sara' })).toBeVisible()
-  await expect(app.getByText('903 messages')).toBeVisible()
+  await expect(app.getByText('904 messages')).toBeVisible()
   await expect(app.getByText(/Only import it if you just exported it/)).toBeVisible()
   await app.reload()
   await expect(app.getByText('Choose the file', { exact: true })).toBeVisible() // taken once

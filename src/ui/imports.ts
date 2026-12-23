@@ -21,6 +21,8 @@ const kinds = { photo: '📷 Photo', video: '🎬 Video', voice: '🎤 Voice not
 /** What stands in for something the export left out. */
 export function missing(m: ImportedMessage) {
   if (m.file) return kinds[fileKind(m.file)]
+  // WhatsApp leaves some out without saying so.
+  if (!m.text) return '💬 Message'
   if (/^<Media omitted>$/i.test(m.text)) return '📎 Photo, video or voice note'
   const left = /^(image|photo|video|audio|sticker|GIF|document) omitted$/i.exec(m.text)?.[1]?.toLowerCase()
   return left && (left === 'video' ? kinds.video : left === 'audio' ? kinds.voice : left === 'document' ? kinds.file : left === 'sticker' ? '🙂 Sticker' : kinds.photo)
