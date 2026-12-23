@@ -26,6 +26,16 @@ export const BackIcon = (p: P) => (
     <path d="M15 18l-6-6 6-6" />
   </Svg>
 )
+export const UndoIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3" />
+  </Svg>
+)
+export const EraserIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 20l-4.6-4.6a2 2 0 010-2.8l9.2-9.2a2 2 0 012.8 0l5.2 5.2a2 2 0 010 2.8L12.2 20zM21 20H8M7.5 8.5l8 8" />
+  </Svg>
+)
 export const SendIcon = (p: P) => (
   <Svg {...p}>
     <path d="M4 12l16-8-6 16-2.5-6.5L4 12z" />

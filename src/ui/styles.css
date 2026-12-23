@@ -124,6 +124,9 @@ body {
 }
 .studio-button { cursor: pointer; font-size: .875rem; font-weight: 600; }
 .studio-button:focus-within { outline: 2px solid #0d9488; }
+.studio-tool { display: flex; min-height: 44px; align-items: center; justify-content: center; gap: .375rem; border-radius: .75rem; font-weight: 600; background: rgb(148 163 184 / .2); }
+.studio-tool:disabled { opacity: .4; }
+.studio-tool[aria-pressed=true] { background: #0f766e; color: #fff; }
 .studio-big { min-height: 7rem; flex-direction: column; gap: .5rem; font-size: 1rem; }
 .room-input { width: 100%; }
 .dark .room-nav { background: #111f22; }

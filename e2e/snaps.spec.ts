@@ -354,3 +354,82 @@ test('a view-once snap waits while the phone is locked', async ({ browser }) => 
   await a.context.close()
   await b.context.close()
 })
+
+test('a drawing can be undone, rubbed out and cleared, and a photo under it stays whole', async ({ browser }) => {
+  const a = await person(browser, 'Alice')
+  const p = a.page
+  await createChat(p)
+  const canvas = p.getByLabel('Drawing canvas')
+  /** Fingerprints the picture, and counts dark pen pixels across the middle. */
+  const look = () => canvas.evaluate((el: HTMLCanvasElement) => {
+    const { data } = el.getContext('2d')!.getImageData(0, 0, el.width, el.height)
+    let hash = 0, ink = 0
+    for (let i = 0; i < data.length; i += 4) {
+      hash = (hash * 31 + data[i]! * 7 + data[i + 1]! * 3 + data[i + 2]!) | 0
+      if (data[i]! < 60 && data[i + 1]! < 70 && data[i + 2]! < 90) ink++
+    }
+    return { hash, ink }
+  })
+  const line = async (y: number, from = .2, to = .8) => {
+    const b = (await canvas.boundingBox())!
+    await p.mouse.move(b.x + b.width * from, b.y + b.height * y)
+    await p.mouse.down()
+    await p.mouse.move(b.x + b.width * to, b.y + b.height * y, { steps: 8 })
+    await p.mouse.up()
+  }
+  await button(p, 'Games').click()
+  await p.getByRole('button', { name: /Draw & Guess/ }).click()
+  await p.getByRole('dialog').locator('button.w-full').first().click()
+  await expect(button(p, 'Undo')).toBeDisabled()
+  const blank = await look()
+  await line(.3)
+  const one = await look()
+  expect(one.ink).toBeGreaterThan(1000)
+  await line(.6)
+  const two = await look()
+  await button(p, 'Undo').click()
+  expect(await look()).toEqual(one)
+  await line(.6)
+  expect(await look()).toEqual(two)
+  // Rubbing out is a stroke like any other, so it can be undone too.
+  await button(p, 'Eraser').click()
+  await line(.6, .4, .6)
+  await p.screenshot({ path: test.info().outputPath('eraser.png') })
+  const rubbed = await look()
+  expect(rubbed.ink).toBeLessThan(two.ink)
+  expect(rubbed.ink).toBeGreaterThan(one.ink)
+  await button(p, 'Undo').click()
+  expect(await look()).toEqual(two)
+  await button(p, 'Clear').click()
+  expect(await look()).toEqual(blank)
+  await expect(button(p, 'Send drawing')).toBeDisabled()
+  await button(p, 'Undo').click()
+  expect(await look()).toEqual(two)
+  await expect(button(p, 'Send drawing')).toBeEnabled()
+  for (let i = 0; i < 2; i++) await button(p, 'Undo').click()
+  expect(await look()).toEqual(blank)
+  await expect(button(p, 'Undo')).toBeDisabled()
+  // Picking a colour puts the eraser down.
+  await p.getByRole('button', { name: 'Ink #132634' }).click()
+  await line(.3)
+  expect(await look()).toEqual(one)
+  await button(p, 'Send drawing').click()
+  await expect(p.getByText(/^You drew /)).toBeVisible()
+  await button(p, 'Close').click()
+
+  await button(p, 'Chat').click()
+  await button(p, 'Create snap').click()
+  await upload(p)
+  await p.getByRole('button', { name: /Draw$/ }).click()
+  const photo = await look()
+  await line(.5)
+  await p.getByRole('button', { name: '🔥' }).click()
+  await canvas.click()
+  expect((await look()).hash).not.toBe(photo.hash)
+  await p.screenshot({ path: test.info().outputPath('photo.png') })
+  await button(p, 'Undo').click()
+  await button(p, 'Eraser').click()
+  await line(.5, .1, .9)
+  expect(await look()).toEqual(photo)
+  await a.context.close()
+})

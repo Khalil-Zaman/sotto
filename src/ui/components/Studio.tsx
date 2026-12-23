@@ -6,6 +6,7 @@ import { formats, type Mode, type Format } from '../../protocol/schema'
 import { wordClue, words } from '../../messaging/drawing'
 import { Button } from './common'
 import { EmojiPicker } from './EmojiPicker'
+import { EraserIcon, UndoIcon } from './icons'
 
 export const modeName = {
   once: 'View once', ten: '10 seconds', day: '24 hours', keep: 'Kept in chat', story: 'Story',
@@ -15,6 +16,36 @@ const colors = ['#132634', '#ffffff', '#ef476f', '#ffc43d', '#0d9488', '#6565ed'
 const filters = ['none', 'grayscale(1)', 'sepia(.6)', 'saturate(1.8)']
 const prompts = ['A splash of red', 'Something tiny', 'A reflection', 'Your favourite corner', 'A surprising shadow', 'Something round', 'The view from here']
 export const dailyPrompt = () => prompts[Math.floor(Date.now() / 86400000) % prompts.length]!
+
+/** One thing done to the picture, so it can be taken back. */
+type Mark = { points: [number, number][]; color?: string } | { stamp: string; at: [number, number] } | 'clear'
+const inkLeft = (marks: Mark[]) => marks.slice(marks.lastIndexOf('clear') + 1).some(m => m !== 'clear' && ('stamp' in m || m.color))
+
+/** Draws a mark, or only what a line gained since its point number `from`. A line without a colour rubs out. */
+function paint(ctx: CanvasRenderingContext2D, m: Mark, from = 0) {
+  const { width, height } = ctx.canvas
+  if (m === 'clear') return ctx.clearRect(0, 0, width, height)
+  if ('stamp' in m) {
+    ctx.font = (width * .14) + 'px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = '#000000'
+    return ctx.fillText(m.stamp, ...m.at)
+  }
+  ctx.globalCompositeOperation = m.color ? 'source-over' : 'destination-out'
+  ctx.strokeStyle = m.color ?? '#000000'
+  ctx.lineWidth = m.color ? Math.max(2, width / 100) : width / 16
+  ctx.lineCap = ctx.lineJoin = 'round'
+  // Piece by piece, as it was drawn, so it looks the same when drawn again.
+  for (let i = from; i < m.points.length; i++) {
+    const [[x, y], [toX, toY]] = [m.points[Math.max(0, i - 1)]!, m.points[i]!]
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.lineTo(toX + .01, toY)
+    ctx.stroke()
+  }
+  ctx.globalCompositeOperation = 'source-over'
+}
 
 const threeWords = () => {
   const left = [...words]
@@ -33,7 +64,9 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
   const [photo, setPhoto] = useState(false)
   const [choices, setChoices] = useState(threeWords)
   const [word, setWord] = useState('')
-  const [inked, setInked] = useState(false)
+  const [marks, setMarks] = useState<Mark[]>([])
+  const inked = inkLeft(marks)
+  const [erasing, setErasing] = useState(false)
   const [color, setColor] = useState(colors[0]!)
   const [stamp, setStamp] = useState('')
   const [stickers, setStickers] = useState(false)
@@ -47,7 +80,10 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
   const [clip, setClip] = useState<Blob>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const original = useRef<ImageBitmap | null>(null)
-  const drawing = useRef(false)
+  // The picture without ink, and the ink on its own, so rubbing out never touches the photo.
+  const base = useRef<HTMLCanvasElement>(null)
+  const layer = useRef<HTMLCanvasElement>(null)
+  const line = useRef<Extract<Mark, { points: unknown }>>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const preview = useRef<HTMLVideoElement>(null)
   const alive = useRef(true)
@@ -64,7 +100,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
     const photo = original.current
     el.width = photo ? Math.max(1, Math.round(photo.width * Math.min(1, 1080 / Math.max(photo.width, photo.height)))) : 840
     el.height = photo ? Math.max(1, Math.round(el.width / photo.width * photo.height)) : 630
-    setInked(false)
+    setMarks([])
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, el.width, el.height)
     if (photo) {
@@ -72,7 +108,24 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
       ctx.drawImage(photo, 0, 0, el.width, el.height)
       ctx.filter = 'none'
     }
+    const copy = () => Object.assign(document.createElement('canvas'), { width: el.width, height: el.height })
+    base.current = copy()
+    base.current.getContext('2d')!.drawImage(el, 0, 0)
+    layer.current = copy()
     setFilter(f)
+  }
+  /** Puts the ink back over the picture. */
+  function show() {
+    const ctx = canvas.current!.getContext('2d')!
+    ctx.drawImage(base.current!, 0, 0)
+    ctx.drawImage(layer.current!, 0, 0)
+  }
+  function redo(next: Mark[]) {
+    const ctx = layer.current!.getContext('2d')!
+    paint(ctx, 'clear')
+    for (const m of next) paint(ctx, m)
+    show()
+    setMarks(next)
   }
   useEffect(() => {
     alive.current = true
@@ -144,32 +197,27 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
   }
 
   const ink = (e: React.PointerEvent<HTMLCanvasElement>, start: boolean) => {
-    if (!start && !drawing.current) return
+    // One finger at a time.
+    if (start === !!line.current) return
     const el = e.currentTarget
     const rect = el.getBoundingClientRect()
-    const x = (e.clientX - rect.left) * el.width / rect.width
-    const y = (e.clientY - rect.top) * el.height / rect.height
-    const ctx = el.getContext('2d')!
-    if (start) setInked(true)
+    const at: [number, number] = [(e.clientX - rect.left) * el.width / rect.width, (e.clientY - rect.top) * el.height / rect.height]
+    const ctx = layer.current!.getContext('2d')!
     if (start && stamp) {
-      ctx.font = (el.width * .14) + 'px sans-serif'
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(stamp, x, y)
+      const mark = { stamp, at }
+      paint(ctx, mark)
+      setMarks([...marks, mark])
       setStamp('')
-      return
-    }
-    if (start) {
+    } else if (start) {
       el.setPointerCapture(e.pointerId)
-      drawing.current = true
-      ctx.beginPath()
-      ctx.moveTo(x, y)
-      ctx.strokeStyle = color
-      ctx.lineWidth = Math.max(2, el.width / 100)
-      ctx.lineCap = ctx.lineJoin = 'round'
+      line.current = { points: [at], ...(erasing ? {} : { color }) }
+      paint(ctx, line.current)
+      setMarks([...marks, line.current])
+    } else {
+      line.current!.points.push(at)
+      paint(ctx, line.current!, line.current!.points.length - 1)
     }
-    ctx.lineTo(x + .01, y)
-    ctx.stroke()
+    show()
   }
 
   /** A hunt without a photo still needs a picture. The task itself is its caption. */
@@ -232,7 +280,7 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
       {clip && !recording && <Clip blob={clip} />}
       <canvas ref={canvas} aria-label="Drawing canvas" className={ready && !clip && !recording && (!hunt || photo) ? `mx-auto block ${game ? 'max-h-[58dvh]' : tools ? 'max-h-[40dvh]' : 'max-h-[60dvh]'} max-w-full touch-none rounded-xl border border-slate-300 bg-white` : 'hidden'}
         onPointerDown={e => { if (game || tools) ink(e, true) }} onPointerMove={e => ink(e, false)}
-        onLostPointerCapture={() => { drawing.current = false }} />
+        onLostPointerCapture={() => { line.current = null }} />
       {showing && !game && <div className="flex justify-center gap-2">
         {clip ? <button className="min-h-11 rounded-full px-4 font-semibold" disabled={busy} onClick={() => { setClip(undefined); setReady(false) }}>↺ Start again</button> : <>
         <label className="flex min-h-11 cursor-pointer items-center rounded-full px-4 font-semibold focus-within:ring-2">🖼️ Change photo
@@ -241,18 +289,22 @@ export function Studio({ engine, initial, replyTo, sent, room, recipient, editin
       </div>}
       {!clip && showing && (!hunt || photo) && (game || tools) && <>
         <div className="flex items-center justify-between gap-1">
-          {colors.map(c => <button key={c} aria-label={'Ink ' + c} aria-pressed={color === c && !stamp}
+          {colors.map(c => <button key={c} aria-label={'Ink ' + c} aria-pressed={color === c && !stamp && !erasing}
             className="size-7 rounded-full border border-slate-300 aria-pressed:ring-2 aria-pressed:ring-brand-500 aria-pressed:ring-offset-2"
-            style={{ background: c }} onClick={() => { setColor(c); setStamp('') }} />)}
-          <button className="p-2 font-semibold" onClick={() => repaint(filter)}>Clear</button>
+            style={{ background: c }} onClick={() => { setColor(c); setStamp(''); setErasing(false) }} />)}
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <button className="studio-tool" disabled={!marks.length} onClick={() => redo(marks.slice(0, -1))}><UndoIcon size={20} />Undo</button>
+          <button className="studio-tool" aria-pressed={erasing} onClick={() => { setErasing(!erasing); setStamp('') }}><EraserIcon size={20} />Eraser</button>
+          <button className="studio-tool" disabled={!inked} onClick={() => redo([...marks, 'clear'])}>Clear</button>
         </div>
         {!draw && <div className="flex items-center justify-between">
-          {['😆','❤️','✨','🔥','👀'].map(x => <button key={x} aria-pressed={stamp === x} className="rounded p-1 text-xl aria-pressed:bg-teal-200" onClick={() => setStamp(x)}>{x}</button>)}
+          {['😆','❤️','✨','🔥','👀'].map(x => <button key={x} aria-pressed={stamp === x} className="rounded p-1 text-xl aria-pressed:bg-teal-200" onClick={() => { setStamp(x); setErasing(false) }}>{x}</button>)}
           <button aria-label="More stickers" aria-expanded={stickers} className="rounded p-1 text-xl" onClick={() => setStickers(!stickers)}>＋</button>
           {original.current && !inked && <button className="p-2 font-semibold" onClick={() => repaint((filter + 1) % filters.length)}>Filter</button>}
         </div>}
-        {stickers && <EmojiPicker className="h-44" pick={x => { setStamp(x); setStickers(false) }} />}
-        <p className="text-xs">{draw ? 'No letters or numbers!' : stamp ? `Tap the picture to place ${stamp}` : 'Draw with your finger, or pick a sticker.'}</p>
+        {stickers && <EmojiPicker className="h-44" pick={x => { setStamp(x); setErasing(false); setStickers(false) }} />}
+        <p className="text-xs">{erasing ? 'Rub out what you drew.' : draw ? 'No letters or numbers!' : stamp ? `Tap the picture to place ${stamp}` : 'Draw with your finger, or pick a sticker.'}</p>
       </>}
       {showing && !draw && !hunt && <input aria-label="Caption" placeholder="Add a caption" className="room-input"
         value={caption} maxLength={240} onChange={e => setCaption(e.target.value)} />}
