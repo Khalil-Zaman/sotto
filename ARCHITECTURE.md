@@ -324,6 +324,9 @@ answer, or the right guess, notifies everyone who guessed.
 
 A browser can drop its push address without telling anyone. The app checks on every return to the foreground, and
 announces a new one to its chats.
+Chrome on Android drops every site's address, installed apps included, soon after
+Chrome itself is opened while Chrome's own notifications are off. The page is still told `granted`, so the app warns
+when it finds its address missing.
 
 ### Imported chats
 

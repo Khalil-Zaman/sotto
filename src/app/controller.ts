@@ -30,6 +30,12 @@ import { needsName, randomProfile } from './names'
 
 const notificationsKey = 'sotto.notifications' // 'on' or 'off', once chosen
 const laterKey = 'sotto.notifications-later'
+const lostKey = 'sotto.notifications-lost'
+/** The phone allows notifications, yet dropped this device's address. */
+export const notificationsLost = {
+  get: () => localStorage.getItem(lostKey) !== null,
+  clear: () => localStorage.removeItem(lostKey),
+}
 /** "Not now" means a few days. */
 export const notificationsLater = {
   set: () => localStorage.setItem(laterKey, String(Date.now())),
@@ -357,7 +363,10 @@ export class AppController {
       return engine
     }
     engine.subscribe(() => this.scheduleRefresh(room.id))
-    engine.onLive = (e) => void this.noticeLive(room.id, e)
+    engine.onLive = (e, catchingUp) => {
+      // Only what was just sent: older messages have already had their notification.
+      if (!catchingUp || e.ts > Date.now() - 120_000) void this.noticeLive(room.id, e)
+    }
     await this.refreshView(room.id)
     void engine.start().catch((err) => console.error('room start failed', err))
     await this.applyMailbox(room.id)
@@ -524,6 +533,8 @@ export class AppController {
       if (!this.self.push && (!this.engines.size || localStorage.getItem(notificationsKey) === 'off' || notificationsLater.get())) return
       const registration = await navigator.serviceWorker.ready
       const current = await registration.pushManager.getSubscription()
+      // Chrome on Android does this to every site while its own notifications are off, and never says so.
+      if (this.self.push && !current && /Android/.test(navigator.userAgent)) localStorage.setItem(lostKey, '1')
       if (!this.self.push || current?.endpoint !== this.self.push.endpoint) await this.subscribePush()
     } finally {
       this.checking = false
@@ -540,7 +551,7 @@ export class AppController {
     const view = this.views.get(id)
     const name = view?.members.find((m) => m.pub === e.from)?.name ?? 'Someone'
     await showNotice(await navigator.serviceWorker.ready, id, name,
-      (view?.members.length ?? 0) > 2 && view?.hasExplicitTitle ? view.title : undefined, describe(e.inner))
+      (view?.members.length ?? 0) > 2 && view?.hasExplicitTitle ? view.title : undefined, describe(e.inner), e.id)
   }
 
   clearNotifications(id: string) {

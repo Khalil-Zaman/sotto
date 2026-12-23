@@ -148,6 +148,14 @@ test('sets up notifications the phone already allows, and replaces an address th
   await b.page.evaluate(() => localStorage.removeItem('test-sub'))
   await back()
   await expect.poll(announced).toBe('address2')
+  // Android phones do this repeatedly when the browser's own notifications are off, so say how to stop it.
+  if (test.info().project.name === 'phone') {
+    await b.page.goto('./#/')
+    await expect(b.page.getByText('You may have missed notifications')).toBeVisible()
+    await b.page.screenshot({ path: test.info().outputPath('lost.png') })
+    await b.page.getByRole('button', { name: 'OK', exact: true }).click()
+    await expect(b.page.getByText('You may have missed notifications')).toHaveCount(0)
+  }
   // Turning them off is respected.
   await b.page.goto('./#/settings')
   await b.page.getByText('New messages', { exact: true }).click()

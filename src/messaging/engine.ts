@@ -390,8 +390,8 @@ export class RoomEngine {
     return [...this.peerPub].some(([peer, p]) => p === pub && this.peerHas.get(peer)?.has(id))
   }
 
-  /** A new message arrived straight from a connected device, not as history. */
-  onLive?: (e: StoredEvent) => void
+  /** A new message arrived. One from a relay or from catching up may already have been notified. */
+  onLive?: (e: StoredEvent, catchingUp: boolean) => void
 
   async chooseMailbox(on: boolean) {
     await this.locked(() => this.updateRoom({ mailboxChoice: on }))
@@ -428,6 +428,7 @@ export class RoomEngine {
       if (result === 'rejected') break
       if (typeof result !== 'object') continue
       changed = true
+      if (!result.gone && result.from !== this.identity.publicKey) this.onLive?.(result, true)
       if (!result.gone && result.type === 'chat' && result.from !== this.identity.publicKey) this.pendingDelivered.add(e.id)
     }
     if (this.pendingDelivered.size) this.scheduleReceipts()
@@ -1032,7 +1033,7 @@ export class RoomEngine {
       if (e.from !== self && e.type === 'chat' && !e.gone) this.pendingDelivered.add(e.id)
     }
     if (this.pendingDelivered.size) this.scheduleReceipts()
-    if (!isSyncBatch) for (const e of fresh) if (e.from !== self && !e.gone) this.onLive?.(e)
+    for (const e of fresh) if (e.from !== self && !e.gone) this.onLive?.(e, isSyncBatch)
 
     // Eager relay of live (non-sync) traffic to peers that may not have it:
     // skip the peer it came from, the author, and peers known to hold it.

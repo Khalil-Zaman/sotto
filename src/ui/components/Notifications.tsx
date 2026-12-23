@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { notificationsLater } from '../../app/controller'
+import { notificationsLater, notificationsLost } from '../../app/controller'
 import { useController, useSnapshot } from '../context'
 import { Button, Section, Toggle } from './common'
 
@@ -39,10 +39,23 @@ export function NotificationSettings() {
   )
 }
 
+function Lost({ done }: { done: () => void }) {
+  const browser = /SamsungBrowser/.test(navigator.userAgent) ? 'Samsung Internet' : 'Chrome'
+  return (
+    <div role="status" className="m-3 rounded-2xl bg-white p-4 text-sm text-slate-700 shadow-sm dark:bg-ink-800 dark:text-slate-200">
+      <p className="mb-1 text-base font-semibold text-slate-900 dark:text-white">You may have missed notifications</p>
+      <p>Your phone switched Sotto’s off. They’re back on now, but it can happen again while {browser}’s own notifications are off. To stop it, open your phone’s Settings, then Apps, {browser}, Notifications, and allow them.</p>
+      <Button className="mt-3" variant="secondary" onClick={done}>OK</Button>
+    </div>
+  )
+}
+
 /** Offered while they're off and there is a chat to hear about. */
 export function NotificationPrompt({ compact }: { compact?: boolean }) {
   const { state, busy, failed, set } = useNotifications()
   const [asked, setAsked] = useState(notificationsLater.get)
+  const [, seen] = useState(false)
+  if (state === 'on' && notificationsLost.get()) return compact ? null : <Lost done={() => { notificationsLost.clear(); seen(true) }} />
   if (asked || (state !== 'off' && state !== 'install')) return null
   const dismiss = () => {
     notificationsLater.set()

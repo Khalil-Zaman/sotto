@@ -19,10 +19,12 @@ export function describe(inner: InnerEvent) {
   return text.startsWith('🎲 ') ? describeMove(text) : text.length > 240 ? text.slice(0, 240) + '…' : text
 }
 
-/** One notification per chat, replaced by the newest message. */
-export function showNotice(registration: ServiceWorkerRegistration, room: string, name: string, title: string | undefined, body: string) {
+/** One notification per chat, replaced by the newest message. The same message never buzzes twice. */
+export async function showNotice(registration: ServiceWorkerRegistration, room: string, name: string, title: string | undefined, body: string, id?: string) {
+  const shown = id && await registration.getNotifications?.({ tag: room }).catch(() => [])
+  if (shown && shown.some(n => (n.data as { id?: string } | undefined)?.id === id)) return
   return registration.showNotification(title ? `${name} in ${title}` : name, {
-    body, tag: room, data: { room }, icon: 'icon-192.png', badge: 'icon-192.png', renotify: true,
+    body, tag: room, data: { room, id }, icon: 'icon-192.png', badge: 'icon-192.png', renotify: true,
   } as NotificationOptions)
 }
 

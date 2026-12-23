@@ -44,13 +44,13 @@ async function read(raw: unknown) {
   if (!isPushPayload(raw)) return
   const { room, me } = await load(raw.r)
   if (!room || !me) return
-  const notice = { room: room.id, name: raw.n, title: raw.t, body: 'New message' }
+  const notice = { room: room.id, name: raw.n, title: raw.t, body: 'New message', id: undefined as string | undefined }
   if (!raw.e) return notice
   // The message proves itself: encrypted with the room key and signed by its author.
   const opened = await openEvent(raw.e, (await deriveRoomKeys(room.secret)).encKey, room.id)
   if (!opened.ok || !notifies(opened.inner.type) ||
       opened.inner.from === me.identity.publicKey || opened.inner.ts + week < Date.now()) return
-  return { ...notice, body: describe(opened.inner) }
+  return { ...notice, body: describe(opened.inner), id: raw.e.id }
 }
 
 self.addEventListener('push', (e) => {
@@ -64,7 +64,7 @@ self.addEventListener('push', (e) => {
     // quiet. Installed iPhone apps don't say "Safari", only the engine's name.
     const apple = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Android/.test(navigator.userAgent)
     if (!apple && (await windows()).some(c => c.visibilityState === 'visible')) return
-    if (notice) await showNotice(self.registration, notice.room, notice.name, notice.title, notice.body)
+    if (notice) await showNotice(self.registration, notice.room, notice.name, notice.title, notice.body, notice.id)
     else await self.registration.showNotification('Sotto', { body: 'New activity', tag: 'sotto', icon: 'icon-192.png' })
     // Chats with news, until the app opens and counts properly.
     await self.navigator.setAppBadge?.((await self.registration.getNotifications()).length).catch(() => undefined)
