@@ -36,6 +36,23 @@ test('two people play Rummy: draw, discard, and pick up after a reload', async (
   await hand(host).locator(`button[aria-pressed]:not([aria-label="${card}"])`).first().click()
   await button(host, /^Discard ./).click()
   await expect(button(bob, 'Draw from deck')).toBeVisible()
+  await expect(bob.page.getByRole('dialog')).toContainText('Alice · Discarded')
+  // Someone stops playing, so the other ends it.
+  await button(host, 'End game').click()
+  await host.page.screenshot({ path: test.info().outputPath('end.png') })
+  await button(host, 'End it').click()
+  await expect(bob.page.getByRole('status').filter({ hasText: 'Alice ended the game' })).toBeVisible()
+  await bob.page.screenshot({ path: test.info().outputPath('ended.png') })
+  await expect(button(bob, 'Play again')).toBeVisible()
+  // A game for three can't start with two, so say so first.
+  await button(bob, 'All games').click()
+  await bob.page.getByLabel('Search games').fill('palace')
+  await button(bob, /^Palace/).click()
+  await expect(bob.page.getByText('Palace needs 3 people')).toBeVisible()
+  await bob.page.screenshot({ path: test.info().outputPath('short.png') })
+  await button(bob, 'Play the computer').click()
+  await bob.page.screenshot({ path: test.info().outputPath('palace.png') })
+  await expect(bob.page.getByLabel('Your cards')).toBeVisible()
   await Promise.all(people.map(p => p.context.close()))
 })
 

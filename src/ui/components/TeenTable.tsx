@@ -11,7 +11,7 @@ const red = (c: number) => c % 4 === 1 || c % 4 === 2
 const suitNames = ['Clubs', 'Diamonds', 'Hearts', 'Spades']
 
 /** Teen Do Paanch. The table fills the screen, with your cards always in reach at the bottom. */
-export function TeenTable({ round: r, self, name, busy, send, seed, avatar, again, solo }: {
+export function TeenTable({ round: r, self, name, busy, send, seed, avatar, again, againLabel, solo }: {
   round: CardRound
   self: string
   name: (pub: string) => string
@@ -20,6 +20,7 @@ export function TeenTable({ round: r, self, name, busy, send, seed, avatar, agai
   seed: (round: string) => string
   avatar?: (pub: string) => Face
   again?: () => void
+  againLabel?: string
   solo?: boolean
 }) {
   const t = r.table
@@ -62,7 +63,7 @@ export function TeenTable({ round: r, self, name, busy, send, seed, avatar, agai
           </div>}
           <Player {...seatProps(right)} flip />
         </div>
-        {t ? <Middle t={t} scored={done && scored} me={me} left={left} right={right} seat={seat} who={who} busy={busy} play={play} again={again} solo={solo} />
+        {t ? <Middle t={t} scored={done && scored} me={me} left={left} right={right} seat={seat} who={who} busy={busy} play={play} again={again} againLabel={againLabel} solo={solo} />
           : <Lobby r={r} seat={seat} busy={busy} who={who} join={() => once(joinText(seed(r.id)), r.id)} deal={() => once(dealText(r.moves, seed(r.id)), tip)} />}
         <div className="flex items-center justify-center px-3"><Player {...seatProps(me)} wide /></div>
         {t && seat >= 0 ? <Hand t={t} seat={seat} busy={busy} play={play} /> : <div className="h-4" />}
@@ -117,14 +118,14 @@ function Lobby({ r, seat, busy, who, join, deal }: { r: CardRound; seat: number;
   )
 }
 
-function Middle({ t, scored, me, left, right, seat, who, busy, play, again, solo }: {
+function Middle({ t, scored, me, left, right, seat, who, busy, play, again, againLabel, solo }: {
   t: Table; scored: boolean; me: number; left: number; right: number; seat: number; who: (i: number) => string
-  busy: boolean; play: (text: string) => void; again?: () => void; solo?: boolean
+  busy: boolean; play: (text: string) => void; again?: () => void; againLabel?: string; solo?: boolean
 }) {
   const g = t.teen!
   const mine = t.current === seat
   const turn = who(t.current)
-  if (scored) return <Score t={t} seat={seat} who={who} busy={busy} play={play} again={again} solo={solo} />
+  if (scored) return <Score t={t} seat={seat} who={who} busy={busy} play={play} again={again} againLabel={againLabel} solo={solo} />
   if (g.trump === undefined) return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3">
       <Status>{mine ? 'Pick trumps' : `${turn} is picking trumps`}</Status>
@@ -166,8 +167,8 @@ function Middle({ t, scored, me, left, right, seat, who, busy, play, again, solo
   )
 }
 
-function Score({ t, seat, who, busy, play, again, solo }: {
-  t: Table; seat: number; who: (i: number) => string; busy: boolean; play: (text: string) => void; again?: () => void; solo?: boolean
+function Score({ t, seat, who, busy, play, again, againLabel, solo }: {
+  t: Table; seat: number; who: (i: number) => string; busy: boolean; play: (text: string) => void; again?: () => void; againLabel?: string; solo?: boolean
 }) {
   const g = t.teen!
   const over = t.winners.length > 0
@@ -193,7 +194,7 @@ function Score({ t, seat, who, busy, play, again, solo }: {
           </tbody>
         </table>
         <div className="mt-4">
-          {over ? again && <Button className="w-full" disabled={busy && !solo} onClick={again}>Play again</Button>
+          {over ? again && <Button className="w-full" disabled={busy && !solo} onClick={again}>{againLabel ?? 'Play again'}</Button>
             : solo || t.current === seat ? <Button className="w-full" disabled={busy && !solo} onClick={next}>Deal next hand</Button>
               : <p className="text-center text-sm">Waiting for {who(t.current)} to deal</p>}
         </div>

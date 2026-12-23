@@ -8,6 +8,7 @@ function describeMove(text: string) {
   if (/ · (Tap to play|Join the table)$/.test(text)) return text.slice(3)
   if (/^🎲 (Dealt cards|Started) for /.test(text)) return 'Started the game'
   if (text.startsWith('🎲 Joined the table')) return 'Joined the game'
+  if (text === '🎲 Ended the game') return 'Ended the game'
   return text === '🎲 Resigned' ? 'Resigned' : 'Made a move'
 }
 

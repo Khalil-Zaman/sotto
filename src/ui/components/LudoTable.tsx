@@ -39,7 +39,7 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** Ludo. The whole board fits the screen, with your colour at the bottom left. */
-export function LudoTable({ round: r, self, name, busy, send, seed, avatar, again, solo }: {
+export function LudoTable({ round: r, self, name, busy, send, seed, avatar, again, againLabel = 'Play again', solo }: {
   round: CardRound
   self: string
   name: (pub: string) => string
@@ -49,6 +49,7 @@ export function LudoTable({ round: r, self, name, busy, send, seed, avatar, agai
   seed: (round: string) => string
   avatar?: (pub: string) => Face
   again?: () => void
+  againLabel?: string
   solo?: boolean
 }) {
   const t = r.table
@@ -196,7 +197,7 @@ export function LudoTable({ round: r, self, name, busy, send, seed, avatar, agai
                 <li key={i} className="flex justify-between gap-2 border-t border-slate-200 py-1.5"><span className="truncate font-semibold">{place + 1}. {who(i)}</span>
                   <span>{homeCount(t.ludo!.pieces[i]!)} home</span></li>
               ))}</ol>
-              {again && <Button className="w-full" disabled={busy && !solo} onClick={again}>Play again</Button>}
+              {again && <Button className="w-full" disabled={busy && !solo} onClick={again}>{againLabel}</Button>}
             </div>
           </div>}
         {failed === tip && turn && <Button onClick={() => { tried.current = ''; setFailed('') }}>Try again</Button>}

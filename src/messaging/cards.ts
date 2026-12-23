@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { sign, verify, type Identity } from '../crypto/identity'
 import { utf8 } from '../crypto/encoding'
-import { choosePiece, computers as computerSeats, HOME, movable, rollOf, startLudo, step, type Ludo } from './ludo'
+import { choosePiece, computers as computerSeats, HOME, homeCount, movable, rollOf, startLudo, step, type Ludo } from './ludo'
 import type { MessageView } from './view'
 
 // Ludo shares the lobby, the seats and the fair seed with the card games.
@@ -39,7 +39,7 @@ export const cardGames = {
     min: 3,
     max: 5,
     hint: 'Empty your hand, then your table',
-    rules: 'Play one or more equal cards at least as high as the top card. A 2 resets the pile. A 10 or four equal ranks on top burn it and give you another turn. Draw back to three. Once your hand is empty, use your face-up cards, then flip blind. A failed flip or no legal play means taking the pile. With two players left, every third pickup burns the pile instead. Avoid finishing last.',
+    rules: 'Play one or more equal cards at least as high as the top card. A 2 or a 10 goes on anything. A 2 resets the pile. A 10 or four equal ranks on top burn it and give you another turn. Draw back to three. Once your hand is empty, use your face-up cards, then flip blind. A failed flip or no legal play means taking the pile. With two players left, every third pickup burns the pile instead. Avoid finishing last.',
   },
   presidents: {
     name: 'Presidents',
@@ -112,6 +112,8 @@ export interface Table {
   winners: number[]
   pickups: number
   last: string
+  /** The seat that made the last move */
+  by?: number
   seed: string
   shuffles: number
   /** Rummy: cards laid down, in order */
@@ -130,6 +132,8 @@ export interface CardRound {
   players: string[]
   moves: string[]
   table?: Table
+  /** Who ended it early */
+  ended?: string
   legacyDeal?: boolean
   needsRejoin?: boolean
 }
@@ -445,7 +449,8 @@ function playLudo(t: Table, p: Play) {
     if (l.pieces[t.current]!.every(at => at === HOME)) {
       const total = (i: number) => l.pieces[i]!.reduce((a, b) => a + b, 0)
       t.winners = [t.current]
-      t.out = t.seats.map((_, i) => i).sort((a, b) => total(b) - total(a) || a - b)
+      t.out = t.seats.map((_, i) => i).sort((a, b) =>
+        homeCount(l.pieces[b]!) - homeCount(l.pieces[a]!) || total(b) - total(a) || a - b)
       return
     }
     if (!again) t.current = (t.current + 1) % players
@@ -527,6 +532,7 @@ export function applyPlay(t: Table, text: string, legacyMoveId?: string): boolea
   if (!p) return false
   const seat = t.seats[t.current]!
   t.last = text.slice(3)
+  t.by = t.current
   if (t.kind === 'rummy') {
     playRummy(t, p, legacyMoveId)
     return true
@@ -616,6 +622,9 @@ export const dealText = (joins: string[], share: string) => legacyDealText(joins
 export const startText = (joins: string[], share: string, bots: number) =>
   `🎲 Started for ${joins.length + 1 + bots} · Seats ${joins.join(' ')} · Seed ${share} · Computers ${bots}`
 
+/** Any player can end a game that is going nowhere, such as when someone has stopped playing. */
+export const endText = '🎲 Ended the game'
+
 export function displayMove(text: string) {
   if (/^🎲 (Dealt cards|Started) for /.test(text)) return text.split(' · Seats ')[0]!
   if (text.startsWith(joinPrefix)) return legacyJoin
@@ -641,7 +650,15 @@ export function replayCards(messages: Pick<MessageView, 'id' | 'from' | 'text' |
       continue
     }
     const r = byMessage.get(m.replyTo.id) ?? joins.get(m.replyTo.id)?.round
-    if (!r) continue
+    if (!r || r.ended) continue
+    if (m.text === endText) {
+      // Before the deal only the host can. After it, anyone playing.
+      if (r.table ? r.table.winners.length || m.replyTo.id !== r.moves.at(-1) || !r.players.includes(m.from) : m.from !== r.players[0]) continue
+      r.ended = m.from
+      r.moves.push(m.id)
+      byMessage.set(m.id, r)
+      continue
+    }
     // Old joins without a shuffle contribution never seat a player
     // in a new lobby. Only a complete old deal can activate those joins.
     if (!r.table && m.replyTo.id === r.id && m.text === legacyJoin) {

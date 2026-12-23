@@ -5,8 +5,8 @@ import { boardNames, type BoardKind } from '../../protocol/boards'
 import { navigate } from '../router'
 import { botFace, fullTable, GameTile } from './GameTile'
 import { StrategyBoard } from './StrategyBoard'
-import { boardInvite, games, invitation, type Kind, gameName, isCardRound, type RoomGame, gameStatus, gameOver, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
-import { cardGames, cardInvite, type CardKind } from '../../messaging/cards'
+import { boardInvite, games, invitation, type Kind, gameName, isCardRound, type RoomGame, gameStatus, gameOver, canEnd, canPlay, target, finished, moveText, type Round } from '../../messaging/games'
+import { cardGames, cardInvite, endText, type CardKind } from '../../messaging/cards'
 import { botName } from '../../messaging/ludo'
 import { allGames, findGames, isChallenge, type AnyGame } from '../gameSearch'
 import { GameSearch } from './GameSearch'
@@ -33,6 +33,7 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
   const [more, setMore] = useState(false)
   const [ludo, setLudo] = useState(false)
   const [all, setAll] = useState(false)
+  const [short, setShort] = useState<CardKind>()
   const [error, setError] = useState(false)
   const self = room.members.find(m => m.isSelf)!.pub
   const name = (pub: string) => pub === self ? 'You' : botName(pub) ?? room.members.find(m => m.pub === pub)?.name ?? 'Someone'
@@ -99,11 +100,13 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
     if (d.over) return d.winner ? name(d.winner) + ' guessed ' + (d.word ?? 'it') : 'It was ' + d.word
     return s.from === self ? 'Waiting for guesses' : 'Your guess · ' + d.letters.join(' + ') + ' letters'
   }
+  const here = room.members.filter(m => !m.inactive).length
   const start = (g: AnyGame) => {
     if (isChallenge(g)) {
       setQuery('')
       return create(g)
     }
+    if (Object.hasOwn(cardGames, g) && cardGames[g as CardKind].min > here) return setShort(g as CardKind)
     if (g === 'ludo') return setLudo(true)
     void send(Object.hasOwn(cardGames, g) ? cardInvite(g as CardKind) : Object.hasOwn(boardNames, g) ? boardInvite(g as BoardKind) : invitation(g as Kind))
   }
@@ -131,6 +134,13 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
         {section(true)}
       </>}
       {error && <p role="alert">Couldn’t start the game. Please try again.</p>}
+      <Sheet open={!!short} onClose={() => setShort(undefined)} title={short ? `${cardGames[short].name} needs ${cardGames[short].min} people` : ''}>
+        {short && <div className="grid gap-3">
+          <p>{here === 1 ? 'Only you are in this chat so far.' : `This chat has ${here}.`} Invite someone else, or play the computer.</p>
+          <Button onClick={() => navigate({ name: 'solo', game: short })}>Play the computer</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => { setShort(undefined); void send(cardInvite(short)) }}>Start anyway</Button>
+        </div>}
+      </Sheet>
       <Sheet open={ludo} onClose={() => setLudo(false)} title="Ludo">
         <div className="grid gap-3">
           {([['ludo', 'Quick', '2 pieces each, and one is already out'], ['ludoClassic', 'Classic', '4 pieces each. Takes much longer']] as const).map(([kind, title, hint]) => (
@@ -144,16 +154,22 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
     </Panel>
   )
   return (
-    <Sheet full dark={isCardRound(round) && fullTable(round.kind)} open title={gameName(round)} onClose={close}>
+    <Sheet full dark={isCardRound(round) && fullTable(round.kind) && !round.ended} open title={gameName(round)} onClose={close}>
       <div className="text-slate-900 dark:text-slate-100">
         {starter && !(isCardRound(round) && round.table && fullTable(round.kind)) && <div role="status" className="mb-3 flex items-center gap-3 rounded-xl bg-amber-100 px-3 py-2 text-amber-900">
           <span className="min-w-0 flex-1 font-semibold">{gameOver(round) ? `${starter} started another game.` : `${starter} already started one.`}</span>
           <Button onClick={() => select(other!.id)}>Join</Button>
         </div>}
-        {round && isCardRound(round) ? (
+        {round.ended ? <div className="py-10 text-center">
+          <p role="status" className="mb-6 text-xl font-bold">{status(round)}</p>
+          <div className="mx-auto grid max-w-xs gap-3">
+            <Button disabled={busy} onClick={() => again(isCardRound(round) ? cardInvite(round.kind) : 'position' in round ? boardInvite(round.kind) : invitation(round.kind))}>{againLabel}</Button>
+            <Button variant="secondary" onClick={() => select('')}>All games</Button>
+          </div>
+        </div> : round && isCardRound(round) ? (
           <>
             <CardTable round={round} self={self} name={name} busy={busy} send={send} seed={id => engine.cardSeed(id)}
-              avatar={pub => botFace(pub) ?? room.members.find(m => m.pub === pub)} again={() => again(cardInvite(round.kind))} />
+              avatar={pub => botFace(pub) ?? room.members.find(m => m.pub === pub)} again={() => again(cardInvite(round.kind))} againLabel={againLabel} />
             <div className="flex justify-between font-semibold text-brand-700 dark:text-brand-100">
               <button className="py-3" onClick={() => select('')}>All games</button>
               {!fullTable(round.kind) && !!round.table?.winners.length && <button disabled={busy} onClick={() => again(cardInvite(round.kind))}>{againLabel}</button>}
@@ -192,11 +208,24 @@ export function Games({ room, engine, rounds, active, select, create, view }: {
         ) : (
           null
         )}
+        {canEnd(round, self) && <EndGame key={'end' + (round.moves.at(-1) ?? round.id)} busy={busy} end={() => void send(endText, round.moves.at(-1) ?? round.id)} />}
         {round && <Thread key={round.id} root={round.id} room={room} engine={engine} />}
         {error && <p role="alert">Couldn’t save your move. Please try again.</p>}
       </div>
     </Sheet>
   )
+}
+
+/** For a game nobody will finish. It ends for everyone, so it takes two taps. */
+function EndGame({ busy, end }: { busy: boolean; end: () => void }) {
+  const [sure, setSure] = useState(false)
+  return sure ? <div className="flex items-center justify-between gap-2 text-sm">
+    <span>End this game for everyone?</span>
+    <span className="flex gap-2">
+      <Button variant="secondary" onClick={() => setSure(false)}>Keep playing</Button>
+      <Button disabled={busy} onClick={end}>End it</Button>
+    </span>
+  </div> : <button className="min-h-11 text-sm font-semibold text-slate-600 dark:text-slate-300" onClick={() => setSure(true)}>End game</button>
 }
 
 export function Piece({ mark }: { mark: string }) {

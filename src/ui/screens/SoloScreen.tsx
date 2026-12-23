@@ -82,7 +82,7 @@ function Play({ game }: { game: SoloGame }) {
     const timer = setTimeout(() => setSolo(s => {
       const move = botMove(s)
       return move ? { ...s, moves: [...s.moves, move] } : s
-    }), table?.pile.length === 3 && teen ? 1600 : table ? 900 : 500)
+    }), table?.pile.length === 3 && teen ? 1600 : table && /^Flipped|Took the pile|burned/i.test(table.last) ? 2500 : table ? 900 : 500)
     return () => clearTimeout(timer)
   }, [waiting, solo, table, teen])
   const send = (text: string) => setSolo(s => {

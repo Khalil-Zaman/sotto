@@ -11,7 +11,7 @@ import { TeenTable, type Face } from './TeenTable'
 type Name = (pub: string) => string
 
 
-export function CardTable({ round: r, self, name, busy, send, seed, avatar, again, solo }: {
+export function CardTable({ round: r, self, name, busy, send, seed, avatar, again, againLabel, solo }: {
   round: CardRound
   self: string
   name: Name
@@ -21,14 +21,16 @@ export function CardTable({ round: r, self, name, busy, send, seed, avatar, agai
   avatar?: (pub: string) => Face
   /** Start another game */
   again?: () => void
+  againLabel?: string
   solo?: boolean
 }) {
-  if (isLudo(r.kind)) return <LudoTable key={r.id} round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} solo={solo} />
-  if (r.kind === 'teen') return <TeenTable round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} solo={solo} />
+  if (isLudo(r.kind)) return <LudoTable key={r.id} round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} againLabel={againLabel} solo={solo} />
+  if (r.kind === 'teen') return <TeenTable round={r} self={self} name={name} busy={busy} send={send} seed={seed} avatar={avatar} again={again} againLabel={againLabel} solo={solo} />
   const t = r.table
   const seat = r.players.indexOf(self)
   const tip = r.moves.at(-1) ?? r.id
   const done = !!t?.winners.length
+  const need = cardGames[r.kind].min - r.players.length
   return (
     <>
       <p role="status" className="mb-2 text-center font-bold">{gameStatus(r, self, name)}</p>
@@ -66,16 +68,20 @@ export function CardTable({ round: r, self, name, busy, send, seed, avatar, agai
             <p className="text-sm">{cardGames[r.kind].min}–{cardGames[r.kind].max} players · Host deals</p>
           </div>
         ) : done ? (
+          <>
+          {t.last.startsWith('The deck') && <p className="mt-3 text-center text-sm">{t.last}</p>}
           <ol className="mt-3 border-t border-white/20 pt-2">
-            {t.out.map((i, place) => (
+            {[...t.out, ...t.seats.map((_, i) => i).filter(i => !t.out.includes(i)).sort((a, b) => count(t.seats[a]!) - count(t.seats[b]!))].map((i, place) => (
               <li key={i} className="flex justify-between gap-2 py-1 text-sm">
                 <span className="truncate">{place + 1}. {name(r.players[i]!)}</span>
-                {(r.kind === 'rummy' ? t.winners.includes(i) : place === 0) && <strong className="text-amber-200">{r.kind === 'presidents' ? 'President' : 'Winner'}</strong>}
-                {r.kind === 'rummy' && !t.winners.includes(i) && <span>{points(t.seats[i]!.hand)} points left</span>}
-                {place === t.seats.length - 1 && r.kind === 'palace' && <strong>Last out</strong>}
+                {t.winners.includes(i) && <strong className="text-amber-200">{r.kind === 'presidents' ? 'President' : 'Winner'}</strong>}
+                {r.kind === 'eights' && !t.winners.includes(i) && <span>{count(t.seats[i]!)} cards left</span>}
+                {r.kind === 'rummy' && (!t.winners.includes(i) || t.last.startsWith('The deck')) && <span>{points(t.seats[i]!.hand)} points left</span>}
+                {place === t.seats.length - 1 && r.kind === 'palace' && <strong>Lost</strong>}
               </li>
             ))}
           </ol>
+          </>
         ) : (
           <>
             <div className="my-4 flex items-center justify-center gap-5">
@@ -89,7 +95,7 @@ export function CardTable({ round: r, self, name, busy, send, seed, avatar, agai
                   r.kind === 'presidents' ? ['Any set','Single','Pair','Triple','Four'][t.size] : t.pile.length + ' in pile'}
               </span>
             </div>
-            <p className="text-center text-sm text-teal-100">{t.last}</p>
+            <p className="text-center text-sm text-teal-100">{t.by !== undefined && !t.last.startsWith('The deck') && <b>{name(r.players[t.by]!)} · </b>}{t.last}</p>
             {r.kind === 'rummy' && seat < 0 && <Melds t={t} />}
           </>
         )}
@@ -101,7 +107,7 @@ export function CardTable({ round: r, self, name, busy, send, seed, avatar, agai
               onClick={() => send(dealText(r.moves, seed(r.id)), tip)}>Deal cards</Button>
           ) : seat < 0 && r.players.length < cardGames[r.kind].max ? (
             <Button className="w-full" disabled={busy} onClick={() => send(joinText(seed(r.id)), r.id)}>Join table</Button>
-          ) : <p className="text-center text-sm">{seat < 0 ? 'Table full · Watching' : 'Waiting for the host to deal'}</p>}
+          ) : <p className="text-center text-sm">{seat < 0 ? 'Table full · Watching' : need > 0 ? `Waiting for ${need} more to join` : `Waiting for ${name(r.players[0]!)} to deal`}</p>}
           <p className="mt-3 text-xs text-slate-600 dark:text-slate-300">
             Play with friends you trust. Every seated player contributes to the shuffle. Hands are hidden on screen, but anyone with the chat history can reconstruct them.
           </p>
@@ -174,7 +180,7 @@ function RummyHand({ t, seat, busy, submit }: { t: Table; seat: number; busy: bo
       <div className="flex flex-wrap justify-center gap-1.5 py-1">
         {cards.map(c => (
           <button key={c} aria-label={face(c)} aria-pressed={picked.includes(c)} disabled={!active || drawing}
-            className={`rounded-lg transition-transform aria-pressed:-translate-y-1 aria-pressed:ring-2 aria-pressed:ring-brand-500 ${c === t.drawn && t.current === seat ? 'ring-2 ring-amber-400' : ''}`}
+            className={`rounded-lg transition-transform ${active ? '' : 'opacity-60'} aria-pressed:-translate-y-1 aria-pressed:ring-2 aria-pressed:ring-brand-500 ${c === t.drawn && t.current === seat ? 'ring-2 ring-amber-400' : ''}`}
             onClick={() => setPicked(picked.includes(c) ? picked.filter(x => x !== c) : [...picked, c])}><Card c={c} /></button>
         ))}
       </div>
@@ -192,6 +198,8 @@ function RummyHand({ t, seat, busy, submit }: { t: Table; seat: number; busy: bo
         </div>
         <p className="mt-2 text-center text-xs text-slate-600 dark:text-slate-300">
           {one !== undefined && !discard ? 'You just took that card, so discard another.' :
+            picked.length > 2 && !meld ? 'Those don’t go together. Pick the same number, or a run in one suit.' :
+            picked.length === 2 ? 'Pick one more to lay down.' :
             'Pick three or more to lay down, or one to discard or add to the table.'}
         </p>
       </>}
@@ -210,6 +218,14 @@ function Hand({ t, seat, busy, submit }: { t: Table; seat: number; busy: boolean
   const matching = sets.filter(p => p.cards.length === picked.length && p.cards.every(c => picked.includes(c)))
   const special = plays.find(p => p.action === 'take' || p.action === 'pass' || p.action === 'draw')
   const cards = blind ? zone : [...zone].sort((a, b) => a - b)
+  const top = t.pile.at(-1)
+  const named = top === undefined ? '' : face(top).slice(0, -1)
+  const hint = !active || blind ? '' : t.kind === 'eights' ?
+    sets.length ? `Match ${suits[t.suit]} or ${named}, or play an 8.` : 'Nothing you can play.' :
+    top === undefined ? 'You lead. Play one card, or several of the same number.' :
+    !sets.length ? t.kind === 'presidents' ? 'Nothing you have beats that.' : 'Nothing you can play. Take the pile.' :
+    named === '2' && t.kind === 'palace' ? 'Play anything on a 2.' :
+    t.kind === 'presidents' ? `Play ${t.size === 1 ? 'a card' : t.size + ' of the same number,'} higher than ${named}, or pass.` : `Play ${named} or higher, or a 2 or 10.`
   const toggle = (c: number) => {
     if (picked.includes(c)) setPicked(picked.filter(x => x !== c))
     else if (t.kind === 'eights' || !picked.length || rank(picked[0]!) !== rank(c) || picked.length === t.size) setPicked([c])
@@ -228,10 +244,11 @@ function Hand({ t, seat, busy, submit }: { t: Table; seat: number; busy: boolean
         ) : (
           <button key={c} aria-label={face(c)} aria-pressed={picked.includes(c)}
             disabled={!sets.some(p => p.cards.includes(c))}
-            className={`rounded-lg transition-transform aria-pressed:-translate-y-1 aria-pressed:ring-2 aria-pressed:ring-brand-500 ${active ? 'disabled:opacity-45' : ''}`}
+            className={`rounded-lg transition-transform aria-pressed:-translate-y-1 aria-pressed:ring-2 aria-pressed:ring-brand-500 ${active ? 'disabled:opacity-45' : 'opacity-60'}`}
             onClick={() => toggle(c)}><Card c={c} /></button>
         ))}
       </div>
+      {hint && <p className="mt-2 text-center text-sm">{hint}</p>}
       {active && <div className="mt-3 flex gap-2">
         {matching.length > 1 ? matching.map(p => (
           <Button key={p.suit} className="flex-1 !text-xl" onClick={() => submit(playText(p))}>{suits[p.suit!]}</Button>

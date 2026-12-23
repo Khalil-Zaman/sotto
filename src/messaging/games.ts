@@ -1,5 +1,5 @@
 import { boardNames, ChessReplay, CheckersReplay, resignText, type BoardKind, type Position } from '../protocol/boards'
-import { cardGames, isLudo, replayCards, type CardRound } from './cards'
+import { cardGames, endText, isLudo, replayCards, type CardRound } from './cards'
 import type { MessageView } from './view'
 
 export const games = {
@@ -19,6 +19,7 @@ export interface Round {
   winning: number[]
   /** Where the latest piece went */
   last?: number
+  ended?: string
 }
 
 export function turn(r: Round) {
@@ -30,7 +31,7 @@ export function finished(r: Round) {
 }
 
 export function canPlay(r: Round, pub: string) {
-  if (finished(r)) return false
+  if (finished(r) || r.ended) return false
   const player = r.players[turn(r)]
   return player ? player === pub : pub !== r.players[0]
 }
@@ -89,7 +90,13 @@ export function replay(messages: Pick<MessageView, 'id' | 'from' | 'text' | 'rep
       continue
     }
     const r = byMessage.get(m.replyTo.id)
-    if (!r || (r.moves.at(-1) ?? r.id) !== m.replyTo.id || !canPlay(r, m.from)) continue
+    if (!r || (r.moves.at(-1) ?? r.id) !== m.replyTo.id) continue
+    if (m.text === endText && r.players.includes(m.from) && !finished(r) && !r.ended) {
+      r.ended = m.from
+      byMessage.set(m.id, r)
+      continue
+    }
+    if (!canPlay(r, m.from)) continue
     const choices = r.kind === 'four' ? 7 : 9
     for (let n = 0; n < choices; n++) {
       if (moveText(r, n) !== m.text) continue
@@ -113,6 +120,8 @@ export interface StrategyRound {
   players: string[]
   moves: string[]
   position: Position
+  /** An invitation taken back before anyone joined. After that there is resigning. */
+  ended?: string
 }
 
 export const boardInvite = (kind: BoardKind) => `🎲 ${boardNames[kind]} · Tap to play`
@@ -123,12 +132,12 @@ function seatOpen(players: string[], side: number, pub: string) {
 }
 
 export function canMove(r: StrategyRound, pub: string) {
-  return !r.position.result && seatOpen(r.players, r.position.side, pub)
+  return !r.position.result && !r.ended && seatOpen(r.players, r.position.side, pub)
 }
 
 // Keep mutable rules engines local to replay. Only expose the final position to React.
 export function replayStrategy(messages: Pick<MessageView, 'id' | 'from' | 'text' | 'replyTo'>[]) {
-  const pending = new Map<string, { kind: BoardKind; players: string[]; moves: string[]; rules: ChessReplay | CheckersReplay }>()
+  const pending = new Map<string, { kind: BoardKind; players: string[]; moves: string[]; rules: ChessReplay | CheckersReplay; ended?: string }>()
   const tips = new Map<string, string>()
   for (const m of messages) {
     if (!m.text.startsWith('🎲 ')) continue
@@ -141,10 +150,14 @@ export function replayStrategy(messages: Pick<MessageView, 'id' | 'from' | 'text
     }
     const root = tips.get(m.replyTo.id)
     if (!root) continue
-    const { rules, players, moves } = pending.get(root)!
-    if (rules.result) continue
+    const game = pending.get(root)!
+    const { rules, players, moves } = game
+    if (rules.result || game.ended) continue
     const side = rules.side
-    if (m.text === resignText) {
+    if (m.text === endText) {
+      if (players.length > 1 || m.from !== players[0]) continue
+      game.ended = m.from
+    } else if (m.text === resignText) {
       const seat = players.indexOf(m.from)
       if (players.length !== 2 || seat < 0) continue
       rules.result = { winner: 1 - seat, reason: 'Resignation' }
@@ -157,8 +170,8 @@ export function replayStrategy(messages: Pick<MessageView, 'id' | 'from' | 'text
     tips.set(m.id, root)
   }
   const byMessage = new Map<string, StrategyRound>()
-  for (const [id, { kind, players, moves, rules }] of pending) {
-    const r = { id, kind, players, moves, position: rules.position() }
+  for (const [id, { kind, players, moves, rules, ended }] of pending) {
+    const r = { id, kind, players, moves, position: rules.position(), ...(ended ? { ended } : {}) }
     byMessage.set(id, r)
     for (const move of moves) byMessage.set(move, r)
   }
@@ -201,6 +214,7 @@ export function roomGames(messages: MessageView[], previous?: GameIndex): GameIn
 }
 
 export function gameOver(r: RoomGame) {
+  if (r.ended) return true
   if ('position' in r) return !!r.position.result
   return isCardRound(r) ? !!r.table?.winners.length : finished(r)
 }
@@ -210,7 +224,14 @@ export function myTurn(r: RoomGame, self: string) {
   if (isCardRound(r)) return r.table ? r.players[r.table.current] === self : r.players[0] === self && r.players.length >= cardGames[r.kind].min
   return r.players[turn(r)] === self
 }
+/** Whether this person can end the game for everyone. */
+export function canEnd(r: RoomGame, self: string) {
+  if (gameOver(r)) return false
+  if ('position' in r) return r.players.length === 1 && r.players[0] === self
+  return isCardRound(r) && !r.table ? r.players[0] === self : r.players.includes(self)
+}
 export function gameStatus(r: RoomGame, self: string, name: (pub: string) => string) {
+  if (r.ended) return name(r.ended) + ' ended the game'
   if ('position' in r) {
     const { side, result, check, forced } = r.position
     if (result) {
