@@ -7,6 +7,7 @@ test('two people and a computer player play Ludo, found by searching, and pick u
   const people = await Promise.all(['Alice', 'Bob'].map(n => person(browser, n)))
   const [alice, bob] = people as [Person, Person]
   await openInvite(bob, await createChat(alice.page))
+  await expect(alice.page.getByRole('button', { name: 'Chat details' })).toContainText('Bob') // it takes two
   const button = (p: Person, name: string | RegExp) => p.page.getByRole('button', { name, exact: true })
   await button(alice, 'Games').click()
   await alice.page.getByLabel('Search games').fill('zzz')

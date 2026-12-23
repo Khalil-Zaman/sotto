@@ -5,6 +5,7 @@ test('two people play Rummy: draw, discard, and pick up after a reload', async (
   const people = await Promise.all(['Alice', 'Bob'].map(name => person(browser, name)))
   const [host, bob] = people as [typeof people[0], typeof people[0]]
   await openInvite(bob, await createChat(host.page, 'Rummy night'))
+  await expect(host.page.getByRole('button', { name: 'Chat details' })).toContainText('online') // it takes two
   const button = (p: typeof host, name: string | RegExp) => p.page.locator('[role=dialog], [aria-label=Games]').getByRole('button', { name })
   const hand = (p: typeof host) => p.page.getByRole('dialog').getByLabel('Your cards')
   await host.page.getByRole('button', { name: 'Games', exact: true }).click()

@@ -10,6 +10,7 @@ test('three people play a hand of Teen Do Paanch on one screen, and pick up afte
   const link = await createChat(alice.page, 'Cousins')
   await openInvite(bob, link)
   await openInvite(carol, link)
+  await expect(alice.page.getByRole('button', { name: 'Chat details' })).toContainText(/Bob.*Carol|Carol.*Bob/) // it takes three
   const button = (p: Person, name: string | RegExp) => p.page.getByRole('button', { name })
   await alice.page.getByRole('button', { name: 'Games', exact: true }).click()
   await button(alice, /^Teen Do Paanch/).click()

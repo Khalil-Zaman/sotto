@@ -96,10 +96,18 @@ test('a closed app gets a notification with the message, and its chat has the me
   await expect.poll(shown).toMatchObject([{ title: 'Alice', body: 'Dinner at 8?' }])
   await expect.poll(() => worker.evaluate(() => (globalThis as unknown as { badged?: boolean }).badged)).toBe(true)
 
+  // A game invitation and the opening move each reach someone who isn't playing yet.
+  await a.page.getByRole('button', { name: 'Games', exact: true }).click()
+  await a.page.getByRole('button', { name: /^Chess/ }).click()
+  await expect.poll(async () => (await received()).length, { timeout: 15_000 }).toBe(3)
+  await a.page.getByRole('button', { name: /^e2/i }).click()
+  await a.page.getByRole('button', { name: /^e4/i }).click()
+  await expect.poll(async () => (await received()).length, { timeout: 15_000 }).toBe(4)
+
   // Opening that chat finds the message.
   await a.context.close()
   await b.page.goto('./#/c/' + (await shown())[0]!.tag)
-  await expect(messages(b.page)).toHaveText(['Dinner at 8?'])
+  await expect(messages(b.page).first()).toHaveText('Dinner at 8?')
 
   await b.page.goto('./#/settings')
   await b.page.getByText('New messages', { exact: true }).click()
