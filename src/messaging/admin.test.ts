@@ -265,7 +265,7 @@ describe('someone new after the key changed', () => {
     devices.push(eve)
     await join(eve, b!)
     await until(async () => (await see(eve)).messages.length === 2, 5000, 'history')
-    expect((await see(eve)).members.filter(m => m.admin).map(m => m.name).sort()).toEqual(['Ann', 'Bob'])
+    await until(async () => (await see(eve)).members.filter(m => m.admin).map(m => m.name).sort().join() === 'Ann,Bob', 5000, 'admins')
     await until(async () => (await see(b!)).members.length === 3)
     await b!.engine!.setLocked(true)
     await same([a!, b!, eve])
