@@ -82,8 +82,10 @@ export interface RoomRecord {
   out?: number
   /** When this device last changed keys here. The old address is still checked for a while. */
   changed?: number
-  /** Removed people, for the service worker. */
-  barred?: string[]
+  /** Names of the people in the chat, for the service worker. */
+  people?: Record<string, string>
+  /** Only admins can add people. Also for the service worker. */
+  locked?: true
   /** When each key's address was last seen to hold the admin changes people coming back need. */
   noticed?: Record<string, number>
   createdAt: number

@@ -34,7 +34,7 @@ async function setup(names: string[]) {
       boxes.get(d)?.stop()
       boxes.delete(d)
       if (engine.out) return
-      const all = [undefined, ...keys.slice(-3)].map(old => new Mailbox(engine, pub(d), () => undefined, {}, old))
+      const all = [undefined, ...keys.slice(-5)].map(old => new Mailbox(engine, pub(d), () => undefined, {}, old))
       boxes.set(d, { key: now + keys.length, stop: () => all.forEach(b => b.stop()), status: () => all.map(b => b.status).join() })
       wake.set(d, () => all.forEach(b => b.resume()))
     }

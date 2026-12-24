@@ -1,6 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SnapPage } from '../components/Snaps'
 import { snapOver } from '../../messaging/drawing'
+import { Asks } from '../components/Asks'
 import { NotificationPrompt } from '../components/Notifications'
 import { EmojiPicker } from '../components/EmojiPicker'
 import { alerts } from '../alerts'
@@ -157,6 +158,8 @@ export function ChatScreen({ roomId }: { roomId: string }) {
         </button>
       </nav>}
       {!room.out && <NotificationPrompt compact />}
+      {/* Wide screens show it in the list beside this. */}
+      <div className="bg-slate-50 lg:hidden dark:bg-ink-900"><Asks via={roomId} /></div>
       {game !== null && !room.out && (
         <Suspense fallback={<Spinner />}>
           <Games room={room} engine={engine} rounds={rounds} active={game} select={openGame} view={viewSnap}

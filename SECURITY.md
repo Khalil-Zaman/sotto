@@ -31,7 +31,8 @@ than a public issue. Include steps to reproduce and the commit you tested.
   someone gives them a new link. Lock the chat to prevent that.
 - **A lock is enforced by members' apps.** While locked, only people an admin let in can write. Someone in
   the chat could still leak its key, and whoever got it could read along unseen.
-- **Admins are trusted.** Any admin can remove or add others, except the person who made the chat. Someone
+- **Admins are trusted.** Any admin can remove or add others, except the person who made the chat, though an admin
+  with a modified app could still give that person a key that doesn't work. Someone
   who stops being an admin could, with a modified app, backdate an admin change to when they still were.
 - **Chats made before there were admins** treat the author of the earliest message each device holds as the
   creator, and settle that the first time the updated app opens them.
@@ -183,7 +184,7 @@ before showing it. Its sender name and room title come from the sender's app, li
 
 Message text appears on the lock screen unless the phone is set to hide it. Members, including someone
 who has left or was removed, can keep sending notifications to an address they hold. Those that don't match
-a chat on the device, or come from someone removed from it, show only "New activity". Turning notifications off ends the address. A member of two of
+a chat on the device, or whose author isn't known to be in it, show only "New activity". Turning notifications off ends the address. A member of two of
 your rooms can already recognise your key, and the shared address links them too.
 
 The forwarder accepts requests only from the app's origin and only for fixed push hosts. The origin

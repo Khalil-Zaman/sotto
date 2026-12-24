@@ -8,6 +8,7 @@ import { useController, useSnapshot } from './context'
 import { navigate, useRoute } from './router'
 import { Button, Spinner } from './components/common'
 
+import { Relink } from './components/Asks'
 import { Moved } from './components/Moved'
 import { PausedMove } from './components/MoveChats'
 import { HomeScreen } from './screens/HomeScreen'
@@ -155,6 +156,7 @@ export function App() {
           <Suspense fallback={<Centered><Spinner /></Centered>}>{screen}</Suspense>
         </div>
       </div>
+      <Relink />
       <UpdateToast />
       {joinError && (
         <Toast onClose={() => setJoinError('')}>{joinError}</Toast>

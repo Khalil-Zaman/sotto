@@ -48,7 +48,8 @@ export class Pusher {
     const { skip, calls } = await this.info()
     const online = new Set(this.engine.status().online.map(p => p.pub))
     for (const target of this.engine.getRoom().pushTargets ?? []) {
-      if (!target.sub || target.from === this.engine.localDevice.person || skip(target.from)) continue
+      if (!target.sub || target.from === this.engine.localDevice.person || skip(target.from) ||
+        !this.engine.isMember(target.from)) continue
       // Several at once, such as after being offline, make one buzz for the newest.
       const event = events.find(e => {
         const to = addressee(e.inner!)

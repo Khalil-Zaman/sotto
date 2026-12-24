@@ -35,7 +35,7 @@ export const LIMITS = {
   /** Max distinct senders in a sync summary. */
   summarySenders: 256,
   /** Max people a chat's new key can be sealed to in one event. */
-  keyBoxes: 100,
+  keyBoxes: 90,
   /** Max earlier keys a chat remembers. */
   oldKeys: 64,
   /** Max explicit sequence numbers per sender in a summary. */
@@ -586,7 +586,8 @@ export function isChatTransfer(v: unknown): v is import('../storage/types').Chat
         r.pushTargets.every(isPushNotice))) &&
       (r.creator === undefined || isPub(r.creator)) && (r.start === undefined || isRoomId(r.start)) &&
       (r.keys === undefined || (Array.isArray(r.keys) && r.keys.length <= LIMITS.oldKeys && r.keys.every(k => isB64u(k, 32)))) &&
-      (r.barred === undefined || (Array.isArray(r.barred) && r.barred.length <= 1000 && r.barred.every(isPub))) &&
+      (r.locked === undefined || r.locked === true) &&
+      (r.people === undefined || (isObj(r.people) && Object.entries(r.people).every(([k, n]) => isPub(k) && isStr(n, LIMITS.displayNameChars)))) &&
       [r.back, r.out, r.changed].every(n => n === undefined || isInt(n)) &&
       (r.noticed === undefined || (isObj(r.noticed) && Object.entries(r.noticed).every(([k, t]) => isRoomId(k) && isInt(t)))) &&
       (r.mailboxChoice === undefined || typeof r.mailboxChoice === 'boolean') &&

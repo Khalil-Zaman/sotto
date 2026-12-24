@@ -71,15 +71,22 @@ at that point. The creator can't be removed or demoted.
   recipient then write only under the new one. They stay on the old connection for two seconds to pass the
   change on, answering summaries with admin events only, then rejoin at the new topic. Someone with no box
   leaves: their history stays readable and nothing more is sent or fetched.
-- **What counts.** Events by someone who was removed (or, while locked, isn't on the list) are stored but
-  hidden, from their removal on. In an unlocked room, an event written under a key that was made without
-  them means they were given a new link, so they are back.
-- **Two at once.** If two admins change the key from the same `base`, the first in order sets it and both
-  removals stand. If the winning key was also given to someone the other admin removed, that admin's app
-  changes the key again.
+- **Who counts.** After a change, the people in the room are those it has a box for, those an admin adds, and
+  (unless locked) anyone who writes under the current key, because they were given a new link. Everyone else is
+  hidden and never given a key, even if their profile turns up later at an old address: it could be someone
+  removed, under a new name. So a person who joins at the moment the key changes needs a new link. A change
+  without a box for the creator is ignored.
+- **Two at once.** Changes form a tree by `base` and `next`. Everyone settles on the longest path from the first
+  key, then the earliest `ts`. Removals count wherever they are. If someone removed still has the winning key, or
+  a lock was on a losing path, the change is repeated: by its author after ten seconds of catching up, or by any
+  other admin after one to two minutes. The app also reads the mailbox before any admin change, and refuses when offline.
+  Keys on losing paths are kept, so nothing written under them is lost.
 - **People who were away.** For 90 days after a change, each device also watches the mailbox addresses of
-  the last three keys. It collects what people who haven't heard yet still write there (never from someone
-  removed) and leaves the admin events again every two days unless another member already has.
+  up to five earlier keys. It collects what people who haven't heard yet still write there and leaves the admin
+  events again every two days unless another member already has. A missing `prev` is supplied by any admin.
+- **Links.** A link with an unknown key for a room this device is in is only used after a short wait for the
+  change to arrive by itself, and then only if the person agrees.
+- **Home Screen handover** finishes only once the current and earlier addresses have all been read.
 - **Older versions** don't know the `admin` type and reject it. They stay at the old address and see
   nothing new until they update, then catch up as above.
 
@@ -478,13 +485,15 @@ sent again every two days while the app is used.
 
 Once a relay accepts a chat message or snap, the sender builds `{r, n, t?, e?, k?}`: room ID, sender name,
 group title and the sealed event, or no event if it exceeds 3,993 bytes. Once a room's key has changed, `k`
-is the current secret sealed to the recipient, whose app may have been closed since. It is encrypted to the
+is the current secret sealed to the recipient, whose app may have been closed since. Only members who have
+introduced themselves are notified. It is encrypted to the
 subscription (RFC 8291), authorised with its VAPID key (RFC 8292) and posted to `push-forwarder/`,
 because push services refuse cross-origin requests. Messages queued together make one notification.
 A connected recipient gets four seconds to confirm receipt first. A 404 or 410 forgets the address.
 
 The service worker (`src/pwa/sw.ts`) reads the room secret from IndexedDB, opens and verifies the event
-and shows it. It never writes to the database. The message itself still arrives through the mailbox.
+and shows it, under the name this device knows its author by. Someone unknown shows as "Someone new" if they
+used the current key and the room isn't locked, otherwise only "New activity" appears. It never writes to the database. The message itself still arrives through the mailbox.
 
 Settings can send a test notification (`{"test":true}`) to this device through the same forwarder and push
 service. Chat details shows which members have given the chat an address. When the app is hidden,

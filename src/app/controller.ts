@@ -63,9 +63,11 @@ export interface Snapshot {
   storage: StorageInfo
   /** Chats someone we already know wants to add us to. */
   asks: ChatAsk[]
+  /** A link with a key we don't have, for a chat we're in. */
+  relink?: { roomId: string; title: string }
 }
 
-export interface ChatAsk { id: string; from: string; title?: string; invite: Invite }
+export interface ChatAsk { id: string; from: string; via: string; title?: string; invite: Invite }
 export interface Contact { pub: string; name: string; emoji: string; color: string; via: string }
 
 type Listener = () => void
@@ -77,7 +79,11 @@ const mayHaveMoved = (self: SelfRecord) => !!self.claim || isIOS()
 
 const answeredKey = 'sotto.answered'
 /** Changes whenever a chat's addresses do. */
-const keysOf = (engine: RoomEngine) => engine.getRoom().secret + (engine.getRoom().keys?.length ?? 0)
+const oldKeysOf = (engine: RoomEngine) => {
+  const { keys = [], changed = 0 } = engine.getRoom()
+  return engine.recovering || changed + 90 * 86400_000 > Date.now() ? keys.slice(-5) : []
+}
+const keysOf = (engine: RoomEngine) => [engine.getRoom().secret, ...oldKeysOf(engine)].join()
 
 const LOCK_NAME = 'sotto-active-tab'
 
@@ -433,12 +439,14 @@ export class AppController {
           this.pushers.set(id, pusher)
         }
         this.mailKeys.set(id, keysOf(engine))
-        const { keys = [], changed = 0 } = engine.getRoom()
-        if (changed + 90 * 86400_000 > Date.now()) this.oldBoxes.set(id, keys.slice(-3).map(old =>
-          new Mailbox(engine, localDevice(this.self).device, () => undefined, {}, old)))
+        this.oldBoxes.set(id, oldKeysOf(engine).map(old => new Mailbox(engine, localDevice(this.self).device, () => undefined, {
+          checked: () => { if (engine.recovering) this.mailboxes.get(id)?.wake() },
+        }, old)))
         this.mailboxes.set(id, new Mailbox(engine, localDevice(this.self).device, () => this.publish(), {
           self: () => this.self, push: () => pushOrigin ? this.self.push : undefined, queued: (e) => pusher?.queued(e),
           checked: () => this.gates.get(id)?.open(), moved: (ts) => void this.stepAside(ts),
+          // Continuing from another copy, whose latest messages may be at an earlier address.
+          settled: () => this.mailKeys.get(id) === keysOf(engine) && !!this.oldBoxes.get(id)?.every(box => box.complete),
         }))
       }
     }).catch(() => console.warn('Offline delivery could not start'))
@@ -650,7 +658,7 @@ export class AppController {
       if (name) invite.inviterName = name
       // Only the newest for each chat.
       for (const [old, ask] of this.asks) if (ask.invite.roomId === raw.r) this.asks.delete(old)
-      this.asks.set(id, { id, from: name ?? 'Someone', title: raw.t, invite })
+      this.asks.set(id, { id, via: view.id, from: name ?? 'Someone', title: raw.t, invite })
     }
   }
 
@@ -661,7 +669,7 @@ export class AppController {
     const saved = JSON.parse(localStorage.getItem(answeredKey) ?? '[]') as string[]
     localStorage.setItem(answeredKey, JSON.stringify([...saved, id].slice(-500)))
     this.asks.delete(id)
-    if (yes) return this.joinInvite(ask.invite)
+    if (yes) return this.joinInvite(ask.invite, true)
     this.publish()
   }
 
@@ -691,9 +699,25 @@ export class AppController {
     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
 
-  async addPerson(roomId: string, { pub, name, via }: Contact) {
+  /**
+   * Before an admin changes anything: hear what other admins did first, or two
+   * changes made days apart would compete.
+   */
+  async manage<T>(roomId: string, work: (engine: RoomEngine) => Promise<T>): Promise<T> {
     const engine = this.engines.get(roomId)
-    if (!engine) return
+    if (!engine) throw Error('This chat isn’t open.')
+    const box = this.mailboxes.get(roomId)
+    const heard = navigator.onLine && (!box || await box.latest())
+    if (!heard && !engine.status().peerCount) throw Error('offline')
+    return work(engine)
+  }
+
+  async addPerson(roomId: string, person: Contact) {
+    await this.manage(roomId, engine => this.sendInvite(engine, person))
+  }
+
+  private async sendInvite(engine: RoomEngine, { pub, name, via }: Contact) {
+    const { roomId } = engine
     if (this.views.get(roomId)?.admin) await engine.addMember(pub, name)
     const { secret, title, creator } = this.inviteFor(roomId)!
     const invite: ChatInvite = { s: secret, r: roomId, l: engine.getRoom().lamport }
@@ -717,12 +741,22 @@ export class AppController {
   }
 
   /** Join from an invite. Returns the room id (existing rooms are just opened). */
-  async joinInvite(invite: Invite): Promise<string> {
+  async joinInvite(invite: Invite, sure = false): Promise<string> {
     const topic = await roomIdFromSecret(invite.secret)
     const roomId = invite.roomId ?? topic
     const existing = this.engines.get(roomId)
-    // Never let a link change the key of a chat we're in: it could be anyone's.
-    if (existing && !existing.out) return roomId
+    if (existing && !existing.out) {
+      const knows = () => [existing.getRoom().secret, ...(existing.getRoom().keys ?? [])].includes(invite.secret)
+      // We may just not have heard of the change yet.
+      if (!knows()) await Promise.all([this.mailboxes.get(roomId), ...(this.oldBoxes.get(roomId) ?? [])].map(box => box?.latest(4000)))
+      if (knows()) return roomId
+      if (!existing.out && !sure) {
+        // It could be anyone's key, so never take it from a link without asking.
+        this.relinking = { ...invite, roomId }
+        this.publish({ relink: { roomId, title: this.views.get(roomId)?.title ?? 'this chat' } })
+        return roomId
+      }
+    }
     if (existing) return this.comeBack(existing, invite, topic)
     const room = await this.newRoomRecord(invite.secret)
     if (roomId !== topic) {
@@ -747,7 +781,15 @@ export class AppController {
     return roomId
   }
 
-  /** Let back into a chat we were removed from. */
+  private relinking?: Invite & { roomId: string }
+  async answerRelink(yes: boolean) {
+    const invite = this.relinking
+    this.relinking = undefined
+    this.publish({ relink: undefined })
+    if (yes && invite) await this.joinInvite(invite, true)
+  }
+
+  /** Let back into a chat we were removed from, or missed too much of to follow. */
   private async comeBack(engine: RoomEngine, invite: Invite, topic: string) {
     const { out: _out, ...room } = engine.getRoom()
     // An old link, from before we were removed.
@@ -757,7 +799,8 @@ export class AppController {
     await engine.stop()
     room.lamport = Math.max(room.lamport, Math.min(invite.lamport ?? 0, room.lamport + LIMITS.lamportJump))
     await this.store.putRoom({ ...room, keys: [...(room.keys ?? []), room.secret].slice(-LIMITS.oldKeys), secret: invite.secret,
-      start: topic, back: room.lamport, changed: Date.now() })
+      start: topic, back: room.lamport, changed: Date.now(),
+      pushSent: room.pushSent && { ...room.pushSent, ts: 0 }, claimSent: undefined })
     await this.startRoom((await this.store.getRoom(room.id))!)
     return room.id
   }

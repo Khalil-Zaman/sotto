@@ -48,17 +48,23 @@ async function read(raw: unknown) {
   if (!room || !me || room.out) return
   // The app may have been closed when the chat's key changed, so the sender includes the new one, sealed to us.
   const newer = raw.k ? await openBox(room.id, 'push', me.identity, raw.k) : undefined
+  // Names come from what this device knows, or anyone with this address and an old key could pose as someone here.
+  const names = room.people && Object.values(room.people)
   const notice = { room: room.id, name: raw.n, title: raw.t, body: 'New message', id: undefined as string | undefined }
   // Someone removed still knows this address. Without a message to check, the current key shows it isn't them.
-  if (!raw.e) return !room.keys?.length || newer === room.secret ? notice : undefined
+  if (!raw.e) return (!room.keys?.length || newer === room.secret) && (!names || names.includes(raw.n)) ? notice : undefined
   // The message proves itself: encrypted with the room key and signed by its author.
   const secrets = [room.secret, ...(isRoomSecret(newer) && newer !== room.secret ? [newer] : []), ...(room.keys ?? []).slice(-2)]
   let opened = await openEvent(raw.e, (await deriveRoomKeys(secrets[0]!)).encKey, room.id)
+  const current = opened.ok
   for (const secret of secrets.slice(1)) if (!opened.ok) opened = await openEvent(raw.e, (await deriveRoomKeys(secret)).encKey, room.id)
-  if (!opened.ok || !notifies(opened.inner) || room.barred?.includes(opened.inner.from) ||
+  if (!opened.ok || !notifies(opened.inner) ||
       ![undefined, me.identity.publicKey].includes(addressee(opened.inner)) ||
       opened.inner.from === me.identity.publicKey || opened.inner.ts + week < Date.now()) return
-  return { ...notice, body: describe(opened.inner), id: raw.e.id }
+  const known = room.people?.[opened.inner.from]
+  // Someone may have joined since the app was last open.
+  if (room.people && known === undefined && (room.locked || !current)) return
+  return { ...notice, name: known || (room.people ? 'Someone new' : raw.n), body: describe(opened.inner), id: raw.e.id }
 }
 
 self.addEventListener('push', (e) => {

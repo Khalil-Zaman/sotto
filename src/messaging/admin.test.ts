@@ -10,7 +10,7 @@ import { buildRoomView } from './view'
 const devices: Device[] = []
 afterEach(async () => { for (const d of devices.splice(0)) await goOffline(d) })
 
-const fast = { settleMs: 30 }
+const fast = { settleMs: 30, lateMs: 300 }
 const pub = (d: Device) => d.self.identity.publicKey
 
 /** People in one chat made by the first of them, all connected. */
@@ -73,7 +73,7 @@ describe('removing people', () => {
     const { people: [a, b, c], see } = await chat(['Ann', 'Bob', 'Cat'])
     await expect(b!.engine!.removeMember(pub(c!))).rejects.toThrow('Only admins')
     // A modified app can still send it. Nobody follows.
-    const boxes = { [pub(b!)]: await sealBox(b!.engine!.roomId, 'key', pub(b!), newRoomSecret()) }
+    const boxes = { [pub(a!)]: await sealBox(b!.engine!.roomId, 'key', pub(a!), newRoomSecret()), [pub(b!)]: await sealBox(b!.engine!.roomId, 'key', pub(b!), newRoomSecret()) }
     await b!.engine!.publish('admin', { op: 'key', base: b!.engine!.roomId, next: await roomIdFromSecret(newRoomSecret()), boxes, remove: [pub(c!)] })
     await b!.engine!.publish('admin', { op: 'admin', who: pub(b!), on: true })
     await sleep(100)
@@ -235,6 +235,25 @@ describe('locking', () => {
 })
 
 describe('someone new after the key changed', () => {
+  it('still gets the history if the admin closed the app straight after', async () => {
+    const { hub, secret, people: [a, b, c, d], see, texts, join } = await chat(['Ann', 'Bob', 'Cat', 'Dan'])
+    await a!.engine!.sendChat('old')
+    await a!.engine!.setAdmin(pub(b!), true)
+    await until(async () => (await see(b!)).admin && (await texts(b!)).includes('old'))
+    await goOffline(a!)
+    await bringOnline(a!, hub, secret, { settleMs: 5000 })
+    await until(() => a!.engine!.status().online.length === 3)
+    await a!.engine!.removeMember(pub(c!))
+    await until(() => [b!, d!].every(x => x.engine!.getRoom().secret === a!.engine!.getRoom().secret))
+    await goOffline(a!)
+    await sleep(80)
+    const eve = makeDevice('Eve')
+    devices.push(eve)
+    await join(eve, b!)
+    await until(async () => (await texts(eve)).includes('old'), 5000, 'history')
+    await until(async () => (await see(eve)).members.filter(m => m.admin).map(m => m.name).sort().join() === 'Ann,Bob', 5000, 'admins')
+  })
+
   it('reads what came before, knows who the admins are, and follows the next change', async () => {
     const { people: [a, b, c], see, join } = await chat(['Ann', 'Bob', 'Cat'])
     await a!.engine!.sendChat('one')
@@ -253,6 +272,141 @@ describe('someone new after the key changed', () => {
     expect(eve.engine!.out).toBe(false)
   })
 })
+
+/** What the old address does: everyone gets the admin changes the others know. */
+async function passOn(people: Device[], rounds = 4) {
+  for (let i = 0; i < rounds; i++) {
+    const all = (await Promise.all(people.map(p => p.engine!.adminEvents()))).flat().map(e => e.sealed!)
+    for (const p of people) for (const e of all) await p.engine!.receiveMail([e])
+    await sleep(100)
+  }
+}
+
+describe('changes that cross', () => {
+  /** Ann removes Cat and lets Eve in while Bob, also an admin, is away. */
+  async function apart(names: string[]) {
+    const c = await chat(names)
+    const [a, b, cat] = c.people as [Device, Device, Device]
+    await a.engine!.setAdmin(pub(b), true)
+    await until(async () => (await c.see(b)).admin)
+    await goOffline(b)
+    await a.engine!.removeMember(pub(cat))
+    await until(() => cat.engine!.out)
+    await sleep(80)
+    const eve = makeDevice('Eve')
+    devices.push(eve)
+    await c.join(eve, a)
+    await until(async () => (await c.see(a)).members.some(m => m.name === 'Eve'))
+    await a.engine!.sendChat('hi Eve')
+    await until(async () => (await c.texts(eve)).includes('hi Eve'))
+    // Bob's phone has no connection, and he doesn't know.
+    await bringOnline(b, new MemoryHub(), c.secret, fast)
+    return { ...c, a, b, cat, eve }
+  }
+
+  it('an admin who had not heard ends up with everything said since, and nobody new is left out', async () => {
+    const { a, b, eve, people, see, texts, reopen } = await apart(['Ann', 'Bob', 'Cat', 'Dan'])
+    const dan = people[3]!
+    await b.engine!.sendChat('from Bob')
+    await b.engine!.removeMember(pub(dan))
+    await b.engine!.sendChat('bye Dan')
+    await sleep(80)
+    await goOffline(b)
+    await reopen(b)
+    await passOn([a, b, eve])
+    await same([a, b, eve])
+    for (const d of [a, b, eve]) {
+      await until(async () => (await texts(d)).length === 3, 5000, 'all messages')
+      expect((await see(d)).members.map(m => m.name).sort()).toEqual(['Ann', 'Bob', 'Eve'])
+    }
+    // Neither removed person has the key everyone ended up with.
+    const { secret } = a.engine!.getRoom()
+    for (const gone of [people[2]!, dan]) {
+      const room = gone.engine!.getRoom()
+      expect([room.secret, ...(room.keys ?? [])]).not.toContain(secret)
+    }
+  })
+
+  it('a lock that lost is done again', async () => {
+    const { a, b, eve, see, reopen } = await apart(['Ann', 'Bob', 'Cat'])
+    await b.engine!.setLocked(true)
+    await sleep(80)
+    await goOffline(b)
+    await reopen(b)
+    await passOn([a, b, eve])
+    await until(async () => (await see(a)).locked && (await see(eve)).locked)
+    await same([a, b, eve])
+    expect((await see(a)).members).toHaveLength(3)
+  })
+
+  it('another admin finishes the change of one who no longer can', async () => {
+    const { people, see, reopen } = await chat(['Ann', 'Bob', 'Cat', 'Dan'])
+    const [a, b, c, d] = people as [Device, Device, Device, Device]
+    await a.engine!.setAdmin(pub(b), true)
+    await until(async () => (await see(b)).admin)
+    await goOffline(b)
+    await a.engine!.removeMember(pub(d)) // its key goes to Cat
+    await bringOnline(b, new MemoryHub(), a.engine!.getRoom().keys![0]!, fast)
+    await b.engine!.removeMember(pub(c))
+    await a.engine!.setAdmin(pub(b), false)
+    await sleep(80)
+    await goOffline(b)
+    await reopen(b)
+    await passOn([a, b])
+    await until(() => (c.engine!.getRoom().keys ?? []).concat(c.engine!.getRoom().secret).every(k => k !== a.engine!.getRoom().secret), 5000, 'a key Cat lacks')
+    await same([a, b])
+  })
+})
+
+describe('an app that breaks the rules', () => {
+  it('gets nowhere with a new name and an old link', async () => {
+    const { id, people: [a, b, c], see, secret } = await chat(['Ann', 'Bob', 'Cat'])
+    await a!.engine!.removeMember(pub(c!))
+    await same([a!, b!])
+    // Cat again, as someone new, leaving a message at the old address.
+    const other = makeDevice('Mum')
+    devices.push(other)
+    await bringOnline(other, new MemoryHub(), secret, fast)
+    await other.engine!.sendChat('it is me')
+    const posts = (await other.store.roomEvents(id)).map(e => e.sealed!)
+    for (const d of [a!, b!]) for (const e of posts) await d.engine!.receiveMail([e])
+    for (const d of [a!, b!]) {
+      expect((await see(d)).members.map(m => m.name)).not.toContain('Mum')
+      expect((await see(d)).messages).toEqual([])
+      expect(d.engine!.isMember(pub(other))).toBe(false)
+      expect(await d.engine!.keyFor(pub(other))).toBeUndefined()
+    }
+    await a!.engine!.setLocked(true)
+    const change = (await a!.engine!.adminEvents()).find(e => (e.inner!.body as { lock?: true }).lock)!
+    expect(Object.keys((change.inner!.body as { boxes: object }).boxes).sort()).toEqual([pub(a!), pub(b!)].sort())
+  })
+
+  it('cannot leave out whoever made the chat, or hide changes from people who were away', async () => {
+    const { people: [a, b, c], see } = await chat(['Ann', 'Bob', 'Cat'])
+    await a!.engine!.setAdmin(pub(b!), true)
+    await until(async () => (await see(b!)).admin && (await see(c!)).members.filter(m => m.admin).length === 2)
+    const secret = newRoomSecret()
+    const boxes: Record<string, string> = {}
+    for (const who of [b!, c!]) boxes[pub(who)] = await sealBox(b!.engine!.roomId, 'key', pub(who), secret)
+    await b!.engine!.publish('admin', { op: 'key', base: b!.engine!.roomId, next: await roomIdFromSecret(secret), boxes, lock: true })
+    for (let i = 0; i < 40; i++) await c!.engine!.publish('admin', { op: 'prev', secret: newRoomSecret() })
+    await sleep(150)
+    expect(a!.engine!.out).toBe(false)
+    expect(c!.engine!.getRoom().secret).toBe(a!.engine!.getRoom().secret)
+    expect((await a!.engine!.adminEvents()).map(e => (e.inner!.body as { op: string }).op)).toEqual(['admin'])
+  })
+})
+
+it('a chat of 90 people still fits in one change, and someone whose introduction was pruned is kept', async () => {
+  const { id, people: [a, b, c] } = await chat(['Ann', 'Bob', 'Cat'])
+  const e = (await a!.store.roomEvents(id)).find(x => x.type === 'profile' && x.from === pub(b!))!
+  const { inner: _inner, sealed: _sealed, ...tomb } = e
+  await a!.store.putEvent({ ...tomb, gone: true })
+  for (let i = 0; i < 88; i++) await a!.engine!.addMember(generateIdentity().publicKey, 'P' + i)
+  await a!.engine!.removeMember(pub(c!))
+  await same([a!, b!])
+  expect(b!.engine!.out).toBe(false)
+}, 20_000)
 
 describe('chats from before there were admins', () => {
   it('belong to whoever wrote first, settled once', async () => {

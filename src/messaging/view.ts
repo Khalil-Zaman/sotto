@@ -3,7 +3,7 @@
  * reactions, profiles and titles are all derived here at read time, events can
  * arrive in any order and the result is the same.
  */
-import { accessOf, byOrder, creatorOf, type AdminNote } from './admin'
+import { accessOf, barred, byOrder, type AdminNote } from './admin'
 import { mediaView, mediaLabel } from './media'
 import { roomGames } from './games'
 import type { AdminBody, BodyByType } from '../protocol/schema'
@@ -86,8 +86,9 @@ export function buildRoomView(
   onlinePubs: ReadonlySet<string> = new Set(),
   previous?: RoomView
 ): RoomView {
-  const all = events.filter((e) => !e.gone && e.inner).sort(byOrder)
-  const access = accessOf(room, all, selfPub, creatorOf(room, events, selfPub))
+  const sorted = [...events].sort(byOrder)
+  const all = sorted.filter((e) => !e.gone && e.inner)
+  const access = accessOf(room, sorted, selfPub)
   const live = all.filter(e => !access.hidden.has(e.id))
 
   // latest profile per sender, latest room title
@@ -261,7 +262,7 @@ export function buildRoomView(
       const body = e.type === 'admin' ? e.inner!.body as AdminBody : undefined
       return body?.op === 'invite' && body.who === selfPub ? [{ id: e.id, from: e.from, box: body.box }] : []
     }),
-    knownSigners: new Set(events.map(e => e.from).filter(pub => !access.removed.has(pub))), messages: timeline, gameLog, unread, ...games, ...media }
+    knownSigners: new Set(events.map(e => e.from).filter(pub => !barred(access, pub))), messages: timeline, gameLog, unread, ...games, ...media }
   if (access.creator) view.creator = access.creator
   const last = timeline.at(-1)
   if (last) view.last = last

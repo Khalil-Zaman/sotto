@@ -46,10 +46,15 @@ export class Mailbox {
   private failures = new Map<string, { count: number; retry: number }>()
   private posts = new Map<string, Post>()
   status = 'Connecting…'
+  /** Everything waiting at this address has been read at least once. */
+  complete = false
+  private waiting = new Set<(ok: boolean) => void>()
 
   constructor(private engine: RoomEngine, private self: string, private notify: () => void,
     private hooks: { self?: () => SelfRecord; push?: () => PushSub | undefined; queued?: (id: string) => void
-      checked?: () => void; moved?: (ts: number) => void } = {},
+      checked?: () => void; moved?: (ts: number) => void
+      /** Whether everything at this chat's earlier addresses has been read too. */
+      settled?: () => boolean } = {},
     /**
      * An earlier key of this chat. People who were away still read and write at
      * its address, so for a while we leave the change there and collect what they sent.
@@ -64,6 +69,7 @@ export class Mailbox {
     this.cancel.abort()
     clearTimeout(this.timer)
     this.posts.clear()
+    for (const done of [...this.waiting]) done(true) // the key changed, so there is a newer mailbox
   }
 
   /** Back in the foreground or online: earlier failures say nothing about now. */
@@ -76,8 +82,35 @@ export class Mailbox {
     if (this.cancel.signal.aborted) return
     if (this.running) { this.again = true; return }
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => void this.run(), 200)
+    this.timer = setTimeout(() => this.go(), 200)
   }
+
+  private go() {
+    this.current = this.run()
+  }
+
+  /** Read everything that's there now. False if no relay answers in time. */
+  latest(timeout = 8000) {
+    return new Promise<boolean>(resolve => {
+      const done = (ok: boolean) => {
+        clearTimeout(timer)
+        this.waiting.delete(done)
+        resolve(ok)
+      }
+      const timer = setTimeout(() => done(false), timeout)
+      // One already running may have asked before the newest arrived.
+      if (this.running) void this.current?.then(() => {
+        if (this.cancel.signal.aborted) return done(true)
+        this.waiting.add(done)
+        this.resume()
+      })
+      else {
+        this.waiting.add(done)
+        this.resume()
+      }
+    })
+  }
+  private current?: Promise<void>
 
   /** Early on, people who haven't heard are still writing to the old address. Later it only needs the change left there. */
   private quiet() {
@@ -92,11 +125,12 @@ export class Mailbox {
       return
     }
     clearTimeout(this.timer)
-    void this.run()
+    this.go()
   }
 
   private async run() {
     this.running = true
+    this.heard = false
     try {
       this.status = await this.sync() ? 'Connected' : 'Some transfers failed. Retrying…'
     } catch {
@@ -104,9 +138,10 @@ export class Mailbox {
     } finally {
       this.running = false
       this.hooks.checked?.()
+      if (this.heard) for (const done of [...this.waiting]) done(true)
       if (!this.cancel.signal.aborted) {
         this.notify()
-        this.timer = setTimeout(() => void this.run(), this.urgent ? 0 : this.again ? 200 : this.old ? this.quiet() : 30000)
+        this.timer = setTimeout(() => this.go(), this.urgent ? 0 : this.again ? 200 : this.old && !this.engine.recovering ? this.quiet() : 30000)
         this.again = this.urgent = false
       }
     }
@@ -122,6 +157,7 @@ export class Mailbox {
     await this.passOn(await roomIdFromSecret(secret), key, now)
     if (this.old) {
       const results = await this.visitAll(this.links.filter(l => l.retry <= now), tag, key, now)
+      this.noteRead(results)
       return results.some(r => r?.clean)
     }
     // No new local sequence since the last successful flush. Avoid loading
@@ -182,10 +218,11 @@ export class Mailbox {
       this.rotation++
       throw Error('Relay unavailable')
     }
+    this.noteRead(results)
     if (!results.some(r => r?.clean)) ok = false
     // Continuing from another copy: the relays have told us everything it sent.
     // Someone else's photo that won't download doesn't matter here.
-    if (this.engine.recovering && room.handoverAt && results.some(r => r?.read) && !results.some(r => r?.paused)) {
+    if (this.engine.recovering && room.handoverAt && this.complete && (this.hooks.settled?.() ?? true)) {
       this.cancel.signal.throwIfAborted()
       // Relays drop messages after a week, so leave room for ones we can't see.
       await this.engine.finishRecovery(room.handoverAt < now - week + 86400000 ? 100_000 : 0)
@@ -198,6 +235,12 @@ export class Mailbox {
     this.rotation = ok ? 0 : this.rotation + 1
     if (queue.length > selected.length && results.some(r => r?.sent)) this.again = true
     return ok
+  }
+
+  private heard = false
+  private noteRead(results: ({ read: boolean; paused: boolean } | undefined)[]) {
+    this.heard = results.some(r => r?.read) && !results.some(r => r?.paused)
+    if (this.heard) this.complete = true
   }
 
   /** Send whatever each relay is waiting for, and read what's new. */

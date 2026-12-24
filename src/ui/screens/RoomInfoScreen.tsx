@@ -8,7 +8,7 @@ import { goBack, navigate } from '../router'
 import { Advanced, Avatar, Button, IconButton, Section, Sheet, TopBar } from '../components/common'
 import { BackIcon, LockIcon, ShareIcon, ShieldIcon, TrashIcon } from '../components/icons'
 import { InviteSheet } from '../components/sheets'
-import { MemberSheet } from '../components/MemberSheet'
+import { MemberSheet, why } from '../components/MemberSheet'
 
 export function RoomInfoScreen({ roomId }: { roomId: string }) {
   const snap = useSnapshot()
@@ -22,7 +22,7 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
   const [inviteOpen, setInviteOpen] = useState(false)
   const [member, setMember] = useState<string>()
   const [locking, setLocking] = useState(false)
-  const [lockFailed, setLockFailed] = useState(false)
+  const [lockFailed, setLockFailed] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const pubs = room?.members.map((m) => m.pub).join(',') ?? ''
@@ -114,14 +114,14 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
               <p className="flex-1">{room.locked ? 'Locked. Only admins can add people.' : 'Anyone with the invite link.'}</p>
               {room.admin && <Button variant="secondary" disabled={locking} onClick={() => {
                 setLocking(true)
-                setLockFailed(false)
-                void engine?.setLocked(!room.locked).catch(() => setLockFailed(true)).finally(() => setLocking(false))
+                setLockFailed('')
+                void controller.manage(room.id, e => e.setLocked(!room.locked)).catch(e => setLockFailed(why(e))).finally(() => setLocking(false))
               }}>{room.locked ? 'Unlock' : 'Lock chat'}</Button>}
             </div>
             {room.admin && !room.locked && <p className="pb-3 text-xs text-slate-500 dark:text-slate-400">
               Locking turns off every invite link, including ones already sent. Everyone here stays.
             </p>}
-            {lockFailed && <p role="alert" className="pb-3 text-sm text-red-600">That didn’t work. Please try again.</p>}
+            {lockFailed && <p role="alert" className="pb-3 text-sm text-red-600">{lockFailed}</p>}
           </Section>}
 
           <Section title="Chat name">

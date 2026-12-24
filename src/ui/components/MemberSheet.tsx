@@ -3,15 +3,19 @@ import type { RoomView } from '../../messaging/view'
 import { useController } from '../context'
 import { Button, Sheet } from './common'
 
+/** Why changing who is in a chat failed. */
+export const why = (e: unknown) => e instanceof Error && e.message === 'offline'
+  ? 'You need to be online to do that.' : 'That didn’t work. Please try again.'
+
 /** What you can do about one person in a chat. */
 export function MemberSheet({ room, pub, onClose }: { room: RoomView; pub: string | undefined; onClose: () => void }) {
   const controller = useController()
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState('')
   useEffect(() => {
     setRemoving(false)
-    setFailed(false)
+    setFailed('')
   }, [pub])
   const m = room.members.find(x => x.pub === pub)
   const engine = controller.engine(room.id)
@@ -19,12 +23,12 @@ export function MemberSheet({ room, pub, onClose }: { room: RoomView; pub: strin
 
   const run = async (work: () => Promise<unknown>) => {
     setBusy(true)
-    setFailed(false)
+    setFailed('')
     try {
       await work()
       onClose()
-    } catch {
-      setFailed(true)
+    } catch (e) {
+      setFailed(why(e))
     } finally {
       setBusy(false)
     }
@@ -43,11 +47,11 @@ export function MemberSheet({ room, pub, onClose }: { room: RoomView; pub: strin
         </p>
         <div className="flex gap-2">
           <Button variant="secondary" className="flex-1" onClick={() => setRemoving(false)}>Cancel</Button>
-          <Button variant="danger" className="flex-1" disabled={busy} onClick={() => void run(() => engine.removeMember(m.pub))}>Remove</Button>
+          <Button variant="danger" className="flex-1" disabled={busy} onClick={() => void run(() => controller.manage(room.id, e => e.removeMember(m.pub)))}>Remove</Button>
         </div>
       </> : (
         <div className="flex flex-col gap-2">
-          {manage && <Button variant="secondary" disabled={busy} onClick={() => void run(() => engine.setAdmin(m.pub, !m.admin))}>
+          {manage && <Button variant="secondary" disabled={busy} onClick={() => void run(() => controller.manage(room.id, e => e.setAdmin(m.pub, !m.admin)))}>
             {m.admin ? 'Remove as admin' : 'Make admin'}
           </Button>}
           {!m.online && <>
@@ -62,7 +66,7 @@ export function MemberSheet({ room, pub, onClose }: { room: RoomView; pub: strin
           </p>}
         </div>
       )}
-      {failed && <p role="alert" className="mt-3 text-sm text-red-600">That didn’t work. Please try again.</p>}
+      {failed && <p role="alert" className="mt-3 text-sm text-red-600">{failed}</p>}
     </Sheet>
   )
 }

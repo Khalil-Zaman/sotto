@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { personIn, type RoomView } from '../../messaging/view'
 import { displayMove } from '../../messaging/cards'
 import { alerts } from '../alerts'
-import { useController, useSnapshot } from '../context'
+import { useSnapshot } from '../context'
 import { formatListTime } from '../format'
 import { summary, useImports } from '../imports'
 import type { ImportedChat } from '../../storage/imports'
@@ -11,6 +11,7 @@ import { navigate, requestInviteSheet } from '../router'
 import { Avatar, Button, GroupAvatar, TopBar } from '../components/common'
 import { ClockIcon, DoubleCheckIcon, GearIcon, LockIcon, PlusIcon } from '../components/icons'
 import { NotificationPrompt } from '../components/Notifications'
+import { Asks } from '../components/Asks'
 import { MoveChats } from '../components/MoveChats'
 import { NewChatSheet } from '../components/sheets'
 
@@ -36,7 +37,7 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
       </TopBar>
 
       <main className="pl-safe pr-safe flex-1 overflow-y-auto" aria-label="Conversations">
-        {!embedded && <Asks />}
+        <Asks />
         {snap.rooms.length === 0 ? (
           <><EmptyState onCreate={() => setNewOpen(true)} /><ImportedList chats={imports} /></>
         ) : (
@@ -80,27 +81,6 @@ export function HomeScreen({ embedded = false }: { embedded?: boolean }) {
       />}
     </div>
   )
-}
-
-/** Someone we know wants to add us to a chat. Joining connects us to the people in it, so ask first. */
-function Asks() {
-  const controller = useController()
-  const { asks } = useSnapshot()
-  const [busy, setBusy] = useState(false)
-  return asks.map(ask => (
-    <section key={ask.id} aria-label="Chat invitation" className="m-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-900/5 dark:bg-ink-800 dark:ring-white/5">
-      <p className="mb-3 text-[15px] text-slate-800 dark:text-slate-100">
-        <strong>{ask.from}</strong> wants to add you to {ask.title ? <strong>{ask.title}</strong> : 'another chat'}.
-      </p>
-      <div className="flex gap-2">
-        <Button variant="secondary" className="flex-1" disabled={busy} onClick={() => void controller.answer(ask.id, false)}>Not now</Button>
-        <Button className="flex-1" disabled={busy} onClick={() => {
-          setBusy(true)
-          void controller.answer(ask.id, true).then(roomId => { if (roomId) navigate({ name: 'chat', roomId }) }).finally(() => setBusy(false))
-        }}>Join</Button>
-      </div>
-    </section>
-  ))
 }
 
 function ImportedList({ chats }: { chats: ImportedChat[] }) {
