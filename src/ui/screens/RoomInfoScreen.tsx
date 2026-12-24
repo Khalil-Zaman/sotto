@@ -119,7 +119,8 @@ export function RoomInfoScreen({ roomId }: { roomId: string }) {
               }}>{room.locked ? 'Unlock' : 'Lock chat'}</Button>}
             </div>
             {room.admin && !room.locked && <p className="pb-3 text-xs text-slate-500 dark:text-slate-400">
-              Locking turns off every invite link, including ones already sent. Everyone here stays.
+              Locking turns off every invite link, including ones already sent. {controller.offlineDelivery(room.id) ? 'Everyone here stays.' :
+                'Offline delivery is off here, so anyone who isn’t online right now will need adding again.'}
             </p>}
             {lockFailed && <p role="alert" className="pb-3 text-sm text-red-600">{lockFailed}</p>}
           </Section>}

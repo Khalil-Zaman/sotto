@@ -706,8 +706,18 @@ export class AppController {
   async manage<T>(roomId: string, work: (engine: RoomEngine) => Promise<T>): Promise<T> {
     const engine = this.engines.get(roomId)
     if (!engine) throw Error('This chat isn’t open.')
-    const box = this.mailboxes.get(roomId)
-    const heard = navigator.onLine && (!box || await box.latest())
+    if (!this.offlineDelivery(roomId) || !provider) {
+      // Nothing would pass it on, so we'd end up in the chat by ourselves.
+      if (!engine.status().peerCount && (this.views.get(roomId)?.members.length ?? 0) > 1) throw Error('alone')
+      return work(engine)
+    }
+    let heard = false
+    for (let key = '', i = 0; navigator.onLine && key !== engine.getRoom().secret && i < 8; i++) {
+      key = engine.getRoom().secret
+      // A new key means another address to read.
+      await this.applyMailbox(roomId)
+      heard = await this.mailboxes.get(roomId)?.latest() ?? false
+    }
     if (!heard && !engine.status().peerCount) throw Error('offline')
     return work(engine)
   }
@@ -746,10 +756,9 @@ export class AppController {
     const roomId = invite.roomId ?? topic
     const existing = this.engines.get(roomId)
     if (existing && !existing.out) {
-      const knows = () => [existing.getRoom().secret, ...(existing.getRoom().keys ?? [])].includes(invite.secret)
       // We may just not have heard of the change yet.
-      if (!knows()) await Promise.all([this.mailboxes.get(roomId), ...(this.oldBoxes.get(roomId) ?? [])].map(box => box?.latest(4000)))
-      if (knows()) return roomId
+      if (!await existing.knows(invite.secret)) await Promise.all([this.mailboxes.get(roomId), ...(this.oldBoxes.get(roomId) ?? [])].map(box => box?.latest(4000)))
+      if (await existing.knows(invite.secret)) return roomId
       if (!existing.out && !sure) {
         // It could be anyone's key, so never take it from a link without asking.
         this.relinking = { ...invite, roomId }
@@ -793,12 +802,12 @@ export class AppController {
   private async comeBack(engine: RoomEngine, invite: Invite, topic: string) {
     const { out: _out, ...room } = engine.getRoom()
     // An old link, from before we were removed.
-    if (room.secret === invite.secret || room.keys?.includes(invite.secret)) return room.id
+    if (await engine.knows(invite.secret)) return room.id
     this.closeMailbox(room.id)
     this.engines.delete(room.id)
     await engine.stop()
     room.lamport = Math.max(room.lamport, Math.min(invite.lamport ?? 0, room.lamport + LIMITS.lamportJump))
-    await this.store.putRoom({ ...room, keys: [...(room.keys ?? []), room.secret].slice(-LIMITS.oldKeys), secret: invite.secret,
+    await this.store.putRoom({ ...room, keys: [...(room.keys ?? []), room.secret].filter(k => k !== invite.secret).slice(-LIMITS.oldKeys), secret: invite.secret,
       start: topic, back: room.lamport, changed: Date.now(),
       pushSent: room.pushSent && { ...room.pushSent, ts: 0 }, claimSent: undefined })
     await this.startRoom((await this.store.getRoom(room.id))!)

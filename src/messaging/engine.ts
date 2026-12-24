@@ -217,6 +217,8 @@ export class RoomEngine {
     if (this.receiptTimer) clearTimeout(this.receiptTimer)
     if (this.moveTimer) clearTimeout(this.moveTimer)
     if (this.finishTimer) clearTimeout(this.finishTimer)
+    if (this.leaveTimer) clearTimeout(this.leaveTimer)
+    this.leaveTimer = null
     this.tick = this.receiptTimer = this.moveTimer = null
     await this.flushReceipts()
     await this.leaveTransport()
@@ -501,7 +503,18 @@ export class RoomEngine {
         targets?.length !== this.room.pushTargets?.length)
       await this.updateRoom({ people, locked: access.locked || undefined, pushTargets: targets })
     if (this.out) return
-    if (barred(access, self)) return this.leave()
+    if (barred(access, self)) {
+      if (access.removed.has(self) || this.waited) return this.leave()
+      // Left out, but not on purpose. If two changes crossed, the one that counts may still be on its way.
+      this.leaveTimer ??= setTimeout(() => {
+        this.waited = true
+        void this.locked(() => this.follow()).finally(() => {
+          this.waited = false
+          this.leaveTimer = null
+        }).catch(() => undefined)
+      }, (this.deps.settleMs ?? 2000) * 15)
+      return
+    }
     // Including keys that lost: people may have written with them, or still be waiting there.
     for (const e of access.changes) {
       const { next, boxes } = e.inner!.body as Extract<AdminBody, { op: 'key' }>
@@ -555,6 +568,18 @@ export class RoomEngine {
     void this.leaveTransport().then(() => this.emit())
   }
 
+  private leaveTimer: ReturnType<typeof setTimeout> | null = null
+  private waited = false
+
+  /** Whether a link with this key could tell us nothing new. */
+  async knows(secret: string) {
+    const { access } = this
+    if (secret === this.room.secret) return true
+    if (!this.room.keys?.includes(secret) || !access?.linked) return false
+    const topic = await roomIdFromSecret(secret)
+    return topic === this.roomId || access.changes.some(e => (e.inner!.body as { next: string }).next === topic)
+  }
+
   /** When to finish something an admin's change left undone. */
   private finishAt = 0
   private finishTimer: ReturnType<typeof setTimeout> | null = null
@@ -572,6 +597,13 @@ export class RoomEngine {
    * closed first, any other admin does it after a while.
    */
   private async afterChange() {
+    if (this.finishing) return
+    this.finishing = true
+    try { await this.finish() } finally { this.finishing = false }
+  }
+  private finishing = false
+
+  private async finish() {
     const { access } = this
     const self = this.identity.publicKey
     if (!this.running || this.recovering || this.out || this.moveTimer || !access?.linked || !access.admins.has(self) ||

@@ -89,6 +89,14 @@ it('someone who missed the change can use a new link, but only after saying so',
   expect(again.getSnapshot().relink).toBeUndefined()
   await a.engine!.sendChat('can you see this?')
   await until(() => again.getSnapshot().rooms[0]!.messages.some(m => m.text === 'can you see this?'))
+  // A link from someone who isn't in it leads nowhere, and the real one still brings him back.
+  await again.joinInvite({ secret: newRoomSecret(), roomId: id, lamport: room.lamport, creator: pub(a) })
+  await again.answerRelink(true)
+  expect(again.engine(id)!.status().online).toEqual([])
+  await again.joinInvite({ secret: room.secret, roomId: id, lamport: room.lamport, creator: pub(a) })
+  await again.answerRelink(true)
+  await a.engine!.sendChat('welcome back')
+  await until(() => again.getSnapshot().rooms[0]!.messages.some(m => m.text === 'welcome back'))
   // An old link asks nothing and changes nothing.
   await again.joinInvite({ secret, creator: pub(a) })
   expect(again.getSnapshot().relink).toBeUndefined()
@@ -149,6 +157,14 @@ it('moving to the Home Screen icon after the key changed misses nothing and neve
   stops.push(() => boxes.forEach(x => x.stop()))
   await until(() => !!a.engine!.getRoom().noticed, 5000, 'noticed')
   await sleep(500)
+  // Cat, removed, leaves junk at both addresses. It must not hold Bob up.
+  const { mailboxKeys, signRelay } = await import('../crypto/mail')
+  const { exchange, mailKind } = await import('../network/relay')
+  for (const k of [secret, a.engine!.getRoom().secret]) {
+    const { tag } = await mailboxKeys(k)
+    const junk = await signRelay(mailKind, [['t', tag], ['expiration', String(Math.floor(Date.now() / 1000) + 9999)]], 'A'.repeat(200))
+    await exchange(relay.url, tag, [junk], new AbortController().signal, 0)
+  }
   // Home Screen icon opened: nobody online at once
   const h = { v: 1, at: Date.now(), key: b.self.identity.secretKey, receipts: true, profile: b.self.profile, rooms: [{ s: secret, q: icon.seq, l: icon.lamport, c: pub(a) }] }
   const { AppController } = await import('./controller')

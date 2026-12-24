@@ -325,6 +325,29 @@ describe('changes that cross', () => {
     }
   })
 
+  it('hearing the change that lost first puts nobody out', async () => {
+    const { people, see, id } = await chat(['Ann', 'Bob', 'Cat', 'Dan', 'Eve'])
+    const [a, b, c, d, eve] = people as [Device, Device, Device, Device, Device]
+    await a.engine!.setAdmin(pub(b), true)
+    await until(async () => (await see(b)).admin && (await see(eve)).members.filter(m => m.admin).length === 2)
+    await goOffline(b)
+    await goOffline(eve)
+    await a.engine!.removeMember(pub(c))
+    // Bob hasn't met Eve.
+    for (const e of await b.store.roomEvents(id)) if (e.from === pub(eve)) await b.store.putEvent({ ...e, type: 'chat', gone: true })
+    await bringOnline(b, new MemoryHub(), a.engine!.getRoom().keys![0]!, fast)
+    await b.engine!.removeMember(pub(d))
+    const [first, second] = [b, a].map(x => x.engine!.adminEvents())
+    await bringOnline(eve, new MemoryHub(), a.engine!.getRoom().keys![0]!, fast)
+    for (const e of await first!) await eve.engine!.receiveMail([e.sealed!])
+    expect(eve.engine!.isBarred(pub(eve))).toBe(true)
+    await sleep(60)
+    for (const e of await second!) await eve.engine!.receiveMail([e.sealed!])
+    expect(eve.engine!.getRoom().secret).toBe(a.engine!.getRoom().secret)
+    await sleep(600)
+    expect(eve.engine!.out).toBe(false)
+  })
+
   it('a lock that lost is done again', async () => {
     const { a, b, eve, see, reopen } = await apart(['Ann', 'Bob', 'Cat'])
     await b.engine!.setLocked(true)

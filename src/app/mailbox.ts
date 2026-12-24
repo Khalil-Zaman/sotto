@@ -390,8 +390,12 @@ export class Mailbox {
 
   private async receive(e: RelayEvent, tag: string, key: Uint8Array) {
     if (e.kind !== mailKind || e.tags[0]?.[0] !== 't' || e.tags[0][1] !== tag ||
-        e.tags[1]?.[0] !== 'expiration' || Number(e.tags[1][1]) * 1000 <= Date.now() || !await verifyRelay(e)) return
-    const packet = await unpack(fromB64u(e.content), key)
+        e.tags[1]?.[0] !== 'expiration' || Number(e.tags[1][1]) * 1000 <= Date.now()) return
+    let packet: unknown
+    try {
+      if (!await verifyRelay(e)) return
+      packet = await unpack(fromB64u(e.content), key)
+    } catch { return } // anyone can leave junk here, and it must not look like a failed read
     if (isClaimPacket(packet)) {
       const { active } = packet
       const mine = this.hooks.self?.().claim

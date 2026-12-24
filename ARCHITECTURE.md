@@ -70,7 +70,8 @@ at that point. The creator can't be removed or demoted.
 - **Changing over.** A `key` event is written under the old secret, which everyone has. The author and each
   recipient then write only under the new one. They stay on the old connection for two seconds to pass the
   change on, answering summaries with admin events only, then rejoin at the new topic. Someone with no box
-  leaves: their history stays readable and nothing more is sent or fetched.
+  leaves (after half a minute, if nobody removed them, in case a crossing change does include them): their
+  history stays readable and nothing more is sent or fetched.
 - **Who counts.** After a change, the people in the room are those it has a box for, those an admin adds, and
   (unless locked) anyone who writes under the current key, because they were given a new link. Everyone else is
   hidden and never given a key, even if their profile turns up later at an old address: it could be someone
@@ -81,12 +82,13 @@ at that point. The creator can't be removed or demoted.
   a lock was on a losing path, the change is repeated: by its author ten seconds later, once a
   member or relay has shown them what was said under the winning key (or after a minute without one), or by any
   other admin after one to two minutes. The app also reads the mailbox before any admin change, and refuses when offline.
-  Keys on losing paths are kept, so nothing written under them is lost.
+  Keys on losing paths are kept, so nothing written under them is lost. Someone added while another admin changes
+  the key may have to be added again. Without offline delivery, admin changes need another member online.
 - **People who were away.** For 90 days after a change, each device also watches the mailbox addresses of
   up to five earlier keys. It collects what people who haven't heard yet still write there and leaves the admin
   events again every two days unless another member already has. A missing `prev` is supplied by any admin.
 - **Links.** A link with an unknown key for a room this device is in is only used after a short wait for the
-  change to arrive by itself, and then only if the person agrees.
+  change to arrive by itself, and then only if the person agrees. They can switch back with another link.
 - **Home Screen handover** finishes only once the current and earlier addresses have all been read.
 - **Older versions** don't know the `admin` type and reject it. They stay at the old address and see
   nothing new until they update, then catch up as above.

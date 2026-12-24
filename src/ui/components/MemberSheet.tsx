@@ -4,8 +4,12 @@ import { useController } from '../context'
 import { Button, Sheet } from './common'
 
 /** Why changing who is in a chat failed. */
-export const why = (e: unknown) => e instanceof Error && e.message === 'offline'
-  ? 'You need to be online to do that.' : 'That didn’t work. Please try again.'
+export const why = (e: unknown) => {
+  const { message } = e as Error
+  return message === 'offline' ? 'You need to be online to do that.' :
+    message === 'alone' ? 'Someone else in the chat needs to be online too, because offline delivery is off here.' :
+    'That didn’t work. Please try again.'
+}
 
 /** What you can do about one person in a chat. */
 export function MemberSheet({ room, pub, onClose }: { room: RoomView; pub: string | undefined; onClose: () => void }) {
