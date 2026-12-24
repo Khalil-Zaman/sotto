@@ -219,6 +219,7 @@ export class Mailbox {
       throw Error('Relay unavailable')
     }
     this.noteRead(results)
+    if (this.heard) this.engine.heard()
     if (!results.some(r => r?.clean)) ok = false
     // Continuing from another copy: the relays have told us everything it sent.
     // Someone else's photo that won't download doesn't matter here.

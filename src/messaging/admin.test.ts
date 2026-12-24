@@ -190,7 +190,8 @@ describe('locking', () => {
     devices.push(late)
     await bringOnline(late, hub, link, fast)
     await sleep(100)
-    expect(late.engine!.status().online).toEqual([])
+    await until(() => late.engine!.status().online.length === 0)
+    expect(await texts(late)).toEqual([])
     // Someone given the current key without an admin's say can't write here.
     const dan = makeDevice('Dan')
     devices.push(dan)
@@ -273,9 +274,11 @@ describe('someone new after the key changed', () => {
   })
 })
 
-/** What the old address does: everyone gets the admin changes the others know. */
-async function passOn(people: Device[], rounds = 4) {
-  for (let i = 0; i < rounds; i++) {
+/** What the old address does: everyone gets the admin changes the others know, until they agree. */
+async function passOn(people: Device[], agree: () => Promise<boolean> | boolean = () => true) {
+  const same = () => new Set(people.map(p => p.engine!.getRoom().secret)).size === 1
+  for (const end = Date.now() + 10_000; !(same() && await agree());) {
+    if (Date.now() > end) throw Error('no agreement')
     const all = (await Promise.all(people.map(p => p.engine!.adminEvents()))).flat().map(e => e.sealed!)
     for (const p of people) for (const e of all) await p.engine!.receiveMail([e])
     await sleep(100)
@@ -313,17 +316,12 @@ describe('changes that cross', () => {
     await sleep(80)
     await goOffline(b)
     await reopen(b)
-    await passOn([a, b, eve])
+    const lack = (d: Device) => ![d.engine!.getRoom().secret, ...(d.engine!.getRoom().keys ?? [])].includes(a.engine!.getRoom().secret)
+    await passOn([a, b, eve], () => lack(people[2]!) && lack(dan) && a.engine!.isBarred(pub(dan)))
     await same([a, b, eve])
     for (const d of [a, b, eve]) {
       await until(async () => (await texts(d)).length === 3, 5000, 'all messages')
       expect((await see(d)).members.map(m => m.name).sort()).toEqual(['Ann', 'Bob', 'Eve'])
-    }
-    // Neither removed person has the key everyone ended up with.
-    const { secret } = a.engine!.getRoom()
-    for (const gone of [people[2]!, dan]) {
-      const room = gone.engine!.getRoom()
-      expect([room.secret, ...(room.keys ?? [])]).not.toContain(secret)
     }
   })
 
@@ -333,8 +331,7 @@ describe('changes that cross', () => {
     await sleep(80)
     await goOffline(b)
     await reopen(b)
-    await passOn([a, b, eve])
-    await until(async () => (await see(a)).locked && (await see(eve)).locked)
+    await passOn([a, b, eve], async () => (await see(a)).locked && (await see(eve)).locked)
     await same([a, b, eve])
     expect((await see(a)).members).toHaveLength(3)
   })
@@ -352,7 +349,7 @@ describe('changes that cross', () => {
     await sleep(80)
     await goOffline(b)
     await reopen(b)
-    await passOn([a, b])
+    await passOn([a, b], () => a.engine!.isBarred(pub(c)))
     await until(() => (c.engine!.getRoom().keys ?? []).concat(c.engine!.getRoom().secret).every(k => k !== a.engine!.getRoom().secret), 5000, 'a key Cat lacks')
     await same([a, b])
   })

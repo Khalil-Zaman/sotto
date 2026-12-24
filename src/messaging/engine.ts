@@ -532,6 +532,8 @@ export class RoomEngine {
   /** Write under this key from now on. Must run inside `locked`. */
   private async adopt(secret: string) {
     const next = await deriveRoomKeys(secret)
+    this.caughtUp = false
+    this.finishAt = 0
     this.oldKeys = [this.keys, ...this.oldKeys].filter(k => k.roomId !== next.roomId)
     this.keys = next
     // People who join at the new address need our notification address there too.
@@ -556,6 +558,13 @@ export class RoomEngine {
   /** When to finish something an admin's change left undone. */
   private finishAt = 0
   private finishTimer: ReturnType<typeof setTimeout> | null = null
+  /** Whether a member or a relay has told us what was written under the current key. */
+  private caughtUp = false
+  heard() {
+    if (this.caughtUp) return
+    this.caughtUp = true
+    if (this.finishAt) void this.afterChange().catch(() => undefined)
+  }
 
   /**
    * What the admin who changed the key does next: repeat it if another change
@@ -578,7 +587,8 @@ export class RoomEngine {
     // Others wait longer, and not all the same, or several admins would do it together.
     this.finishAt ||= this.now() + (by !== self ? (this.deps.lateMs ?? 60_000) * (1 + (this.deps.random ?? Math.random)()) :
       repeat ? (this.deps.settleMs ?? 2000) * 5 : 0)
-    const wait = this.finishAt - this.now()
+    const slow = repeat && by === self && !this.caughtUp ? (this.deps.lateMs ?? 60_000) : 0 // nobody has answered yet
+    const wait = this.finishAt + slow - this.now()
     if (wait > 0) {
       if (this.finishTimer) clearTimeout(this.finishTimer)
       this.finishTimer = setTimeout(() => void this.afterChange().catch(() => undefined), wait)
@@ -1158,6 +1168,7 @@ export class RoomEngine {
         this.syncingFrom.delete(fromPeer)
         this.emit()
         if (this.recovering) await this.continueRecovery(fromPeer, frame.n)
+        if (!this.moveTimer) void Promise.allSettled([...this.ingesting]).then(() => this.heard())
         return
       }
       case 'ack': {

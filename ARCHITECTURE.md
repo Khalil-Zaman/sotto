@@ -78,7 +78,8 @@ at that point. The creator can't be removed or demoted.
   without a box for the creator is ignored.
 - **Two at once.** Changes form a tree by `base` and `next`. Everyone settles on the longest path from the first
   key, then the earliest `ts`. Removals count wherever they are. If someone removed still has the winning key, or
-  a lock was on a losing path, the change is repeated: by its author after ten seconds of catching up, or by any
+  a lock was on a losing path, the change is repeated: by its author ten seconds later, once a
+  member or relay has shown them what was said under the winning key (or after a minute without one), or by any
   other admin after one to two minutes. The app also reads the mailbox before any admin change, and refuses when offline.
   Keys on losing paths are kept, so nothing written under them is lost.
 - **People who were away.** For 90 days after a change, each device also watches the mailbox addresses of
